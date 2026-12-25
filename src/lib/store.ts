@@ -1,0 +1,72 @@
+import type { LngLat, Place, VehicleType } from './geo'
+import type { Track } from './tracker'
+
+export interface Trip {
+  id: string
+  vehicle: VehicleType
+  from: string
+  to: string
+  startedAt: number
+  durationMs: number
+  distance: number
+  fare: number
+  path: LngLat[]
+  demo: boolean
+}
+
+export interface ActiveRide {
+  id: string
+  vehicle: VehicleType
+  from: string
+  destination: Place | null
+  agreedFare: number | null
+  startedAt: number
+  endedAt: number | null
+  track: Track
+  demo: boolean
+}
+
+function db(): Promise<IDBDatabase> {
+  return new Promise((ok, fail) => {
+    const r = indexedDB.open('vara-koto', 1)
+    r.onupgradeneeded = () => r.result.createObjectStore('trips', { keyPath: 'id' })
+    r.onsuccess = () => ok(r.result)
+    r.onerror = () => fail(r.error)
+  })
+}
+
+async function run<T>(mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBRequest<T>): Promise<T> {
+  const d = await db()
+  try {
+    return await new Promise<T>((ok, fail) => {
+      const tx = d.transaction('trips', mode)
+      const req = fn(tx.objectStore('trips'))
+      tx.oncomplete = () => ok(req.result)
+      tx.onerror = tx.onabort = () => fail(tx.error)
+    })
+  } finally {
+    d.close()
+  }
+}
+
+export const saveTrip = (t: Trip) => run('readwrite', (s) => s.put(t))
+export const deleteTrip = (id: string) => run('readwrite', (s) => s.delete(id))
+export const listTrips = async () => (await run<Trip[]>('readonly', (s) => s.getAll())).sort((a, b) => b.startedAt - a.startedAt)
+
+// The ride in progress survives a reload, a crash or the browser dropping the tab.
+const ACTIVE = 'vara-koto-active'
+export function keepActive(r: ActiveRide | null) {
+  try {
+    if (r) localStorage.setItem(ACTIVE, JSON.stringify(r))
+    else localStorage.removeItem(ACTIVE)
+  } catch {
+    // storage full or blocked: the ride still runs in memory
+  }
+}
+export function loadActive(): ActiveRide | null {
+  try {
+    return JSON.parse(localStorage.getItem(ACTIVE) ?? 'null')
+  } catch {
+    return null
+  }
+}

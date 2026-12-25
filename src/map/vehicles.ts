@@ -1,0 +1,145 @@
+import * as T from 'three'
+import type { VehicleType } from '../lib/geo'
+
+/* Vehicles are built from simple shapes, in metres. Front is -Z, up is +Y. */
+
+const PINK = '#e0245e', YELLOW = '#ffc928', TEAL = '#0f8f8c', DARK = '#23303a', STEEL = '#c9d2d6', SKIN = '#8d5a3a'
+
+const mat = (color: string, extra: T.MeshStandardMaterialParameters = {}) => new T.MeshStandardMaterial({ color, roughness: 0.6, ...extra })
+
+function add(g: T.Object3D, geo: T.BufferGeometry, m: T.Material, x: number, y: number, z: number, rx = 0, ry = 0, rz = 0) {
+  const mesh = new T.Mesh(geo, m)
+  mesh.position.set(x, y, z)
+  mesh.rotation.set(rx, ry, rz)
+  g.add(mesh)
+  return mesh
+}
+const box = (w: number, h: number, d: number) => new T.BoxGeometry(w, h, d)
+const ball = (r: number) => new T.SphereGeometry(r, 16, 12)
+
+function tube(g: T.Object3D, a: number[], b: number[], r: number, m: T.Material) {
+  const [p, q] = [new T.Vector3(...a), new T.Vector3(...b)]
+  const mesh = new T.Mesh(new T.CylinderGeometry(r, r, p.distanceTo(q), 8), m)
+  mesh.position.copy(p).add(q).multiplyScalar(0.5)
+  mesh.quaternion.setFromUnitVectors(new T.Vector3(0, 1, 0), q.sub(p).normalize())
+  g.add(mesh)
+}
+
+function wheel(g: T.Object3D, r: number, thick: number, x: number, z: number, spokes: number) {
+  const w = new T.Group()
+  w.name = 'wheel'
+  w.userData.r = r
+  w.position.set(x, r, z)
+  add(w, new T.TorusGeometry(r - thick, thick, 8, 28), mat(DARK), 0, 0, 0, 0, Math.PI / 2)
+  add(w, new T.CylinderGeometry(thick * 1.4, thick * 1.4, thick * 3, 10), mat(YELLOW), 0, 0, 0, 0, 0, Math.PI / 2)
+  for (let i = 0; i < spokes; i++) add(w, box(0.02, (r - thick) * 2, spokes > 4 ? 0.018 : 0.07), mat(STEEL), 0, 0, 0, (i * Math.PI) / spokes)
+  g.add(w)
+}
+
+function person(g: T.Object3D, x: number, seat: number, z: number, shirt: string, legs: string, hands?: number[]) {
+  add(g, new T.CapsuleGeometry(0.15, 0.32, 6, 12), mat(shirt), x, seat + 0.3, z)
+  add(g, ball(0.125), mat(SKIN), x, seat + 0.74, z)
+  add(g, ball(0.13), mat('#17120f'), x, seat + 0.79, z + 0.02).scale.set(1, 0.75, 1)
+  for (const s of [-1, 1]) {
+    tube(g, [x + s * 0.08, seat + 0.05, z], [x + s * 0.11, seat - 0.05, z - 0.36], 0.07, mat(legs))
+    tube(g, [x + s * 0.11, seat - 0.05, z - 0.36], [x + s * 0.11, seat - 0.46, z - 0.34], 0.05, mat(SKIN))
+    const hand = hands ? [x + s * hands[0], hands[1], hands[2]] : [x + s * 0.12, seat + 0.1, z - 0.32]
+    tube(g, [x + s * 0.17, seat + 0.46, z], hand, 0.045, mat(SKIN))
+  }
+}
+
+function rickshaw(): T.Group {
+  const g = new T.Group()
+  const frame = mat(TEAL, { metalness: 0.3 })
+  for (const x of [-0.56, 0.56]) wheel(g, 0.4, 0.035, x, 0.55, 8)
+  wheel(g, 0.4, 0.035, 0, -1.25, 8)
+  tube(g, [-0.56, 0.4, 0.55], [0.56, 0.4, 0.55], 0.03, frame)
+  tube(g, [0, 0.45, 0.4], [0, 0.42, -0.45], 0.035, frame)
+  tube(g, [0, 0.42, -0.45], [0, 1.0, -0.33], 0.035, frame)
+  tube(g, [0, 0.42, -0.45], [0, 0.95, -1.0], 0.035, frame)
+  tube(g, [0, 0.93, -0.35], [0, 1.0, -1.0], 0.03, frame)
+  tube(g, [0, 0.4, -1.25], [0, 1.18, -0.95], 0.03, frame)
+  tube(g, [-0.28, 1.18, -0.92], [0.28, 1.18, -0.92], 0.025, mat(STEEL, { metalness: 0.6 }))
+  add(g, box(0.18, 0.07, 0.28), mat(DARK), 0, 1.03, -0.33)
+  // passenger bench, painted panels and footboard
+  add(g, box(0.96, 0.08, 0.5), mat(TEAL), 0, 0.5, 0.02)
+  add(g, box(0.96, 0.36, 0.56), mat(PINK), 0, 0.7, 0.55)
+  add(g, box(0.9, 0.12, 0.54), mat(YELLOW), 0, 0.93, 0.52)
+  add(g, box(0.96, 0.55, 0.08), mat(PINK), 0, 1.2, 0.84)
+  add(g, box(1.0, 0.42, 0.03), mat(TEAL), 0, 0.72, 0.86)
+  const petals = [PINK, YELLOW, '#ffffff']
+  for (const px of [-0.3, 0, 0.3]) {
+    for (let i = 0; i < 6; i++) add(g, ball(0.05), mat(petals[(i + (px ? 0 : 1)) % 2]), px + Math.cos(i * 1.047) * 0.075, 0.72 + Math.sin(i * 1.047) * 0.075, 0.875).scale.z = 0.3
+    add(g, ball(0.045), mat('#ffffff'), px, 0.72, 0.885).scale.z = 0.4
+  }
+  // folding hood: ribs of alternating colour, open to the front
+  const parts = 6
+  for (let i = 0; i < parts; i++) {
+    const arc = (Math.PI * 0.95) / parts
+    const geo = new T.CylinderGeometry(0.64, 0.64, 1.02, 6, 1, true, i * arc, arc)
+    geo.rotateZ(Math.PI / 2)
+    add(g, geo, mat([PINK, YELLOW, TEAL][i % 3], { side: T.DoubleSide }), 0, 1.42, 0.38, 1.15)
+  }
+  person(g, 0, 1.08, -0.33, '#f4f6f7', '#3b6fb5', [0.24, 1.2, -0.9])
+  person(g, 0, 1.0, 0.45, '#2f8f5b', '#33415c')
+  return g
+}
+
+function tesla(): T.Group {
+  const g = new T.Group()
+  const body = mat('#13a0a8', { metalness: 0.2, roughness: 0.4 })
+  const glass = mat('#bfe6f2', { transparent: true, opacity: 0.45, roughness: 0.1 })
+  for (const x of [-0.56, 0.56]) wheel(g, 0.27, 0.06, x, 0.75, 3)
+  wheel(g, 0.27, 0.06, 0, -1.15, 3)
+  add(g, box(1.16, 0.1, 2.2), mat(DARK), 0, 0.36, 0.05)
+  add(g, box(1.2, 0.42, 0.95), body, 0, 0.6, 0.72)
+  // rounded nose with a headlamp
+  add(g, new T.CylinderGeometry(0.42, 0.52, 0.72, 20, 1, false, Math.PI / 2, Math.PI), body, 0, 0.76, -0.95)
+  add(g, box(0.86, 0.72, 0.06), body, 0, 0.76, -0.93)
+  add(g, ball(0.11), mat('#fffbe0', { emissive: '#ffe9a0', emissiveIntensity: 0.7 }), 0, 0.88, -1.38)
+  add(g, box(0.3, 0.05, 0.36), mat(YELLOW), 0, 0.6, -1.32)
+  add(g, box(0.94, 0.62, 0.03), glass, 0, 1.44, -0.88, 0.12)
+  // benches facing each other, posts and a bright roof
+  add(g, box(1.06, 0.12, 0.42), mat(PINK), 0, 0.86, 0.88)
+  add(g, box(1.06, 0.4, 0.09), mat(PINK), 0, 1.08, 1.12)
+  add(g, box(0.9, 0.34, 0.34), mat(DARK), 0, 0.58, -0.22)
+  add(g, box(0.92, 0.1, 0.36), mat(PINK), 0, 0.8, -0.22)
+  for (const x of [-0.55, 0.55]) for (const z of [-0.82, 0.1, 1.12]) tube(g, [x, 0.42, z], [x * 0.98, 1.84, z], 0.028, mat(STEEL, { metalness: 0.5 }))
+  add(g, box(1.3, 0.08, 2.35), mat(YELLOW), 0, 1.86, 0.12)
+  add(g, box(1.12, 0.07, 2.1), mat(PINK), 0, 1.93, 0.12)
+  add(g, box(1.22, 0.14, 0.05), mat('#ffffff'), 0, 1.72, 1.18)
+  for (const x of [-0.48, 0.48]) add(g, box(0.14, 0.12, 0.04), mat('#ff3b30', { emissive: '#c40000', emissiveIntensity: 0.6 }), x, 0.66, 1.21)
+  person(g, 0, 0.88, -0.2, '#f4f6f7', '#3b6fb5', [0.22, 1.12, -0.72])
+  person(g, 0.24, 0.92, 0.88, '#d9663b', '#33415c')
+  person(g, -0.26, 0.92, 0.88, '#5a4fb0', '#33415c')
+  return g
+}
+
+export const buildVehicle = (type: VehicleType) => (type === 'rickshaw' ? rickshaw() : tesla())
+
+export function lights(): T.Object3D[] {
+  const sun = new T.DirectionalLight('#fff3d6', 2.4)
+  sun.position.set(-3, 6, 4)
+  const fill = new T.DirectionalLight('#cfe8ff', 0.8)
+  fill.position.set(4, 3, -4)
+  return [sun, fill, new T.HemisphereLight('#ffffff', '#9fb4a8', 1.7)]
+}
+
+/** Pictures of the same models for the vehicle picker. */
+export function vehiclePictures(): Record<VehicleType, string> {
+  const renderer = new T.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true })
+  renderer.setSize(480, 360)
+  const camera = new T.PerspectiveCamera(26, 4 / 3, 0.1, 50)
+  camera.position.set(-5.2, 2.5, -4.6)
+  camera.lookAt(0, 0.98, -0.12)
+  const shot = (type: VehicleType) => {
+    const scene = new T.Scene()
+    scene.add(...lights(), buildVehicle(type))
+    renderer.render(scene, camera)
+    return renderer.domElement.toDataURL()
+  }
+  const out = { rickshaw: shot('rickshaw'), tesla: shot('tesla') }
+  renderer.dispose()
+  renderer.forceContextLoss()
+  return out
+}
