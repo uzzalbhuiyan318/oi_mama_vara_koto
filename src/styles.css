@@ -106,3 +106,7 @@ dd { font: 700 23px/1.2 'Baloo Da 2', sans-serif; font-variant-numeric: tabular-
   .notice { left: 428px; right: auto; max-width: 460px; }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+/* Netlify's free plan adds a badge at the bottom of the screen. Keep the buttons clear of it. */
+@media (max-width: 859px) {
+  body:has(#nl-badge-frame) .sheet { border-bottom: 60px solid #fff; padding-bottom: 2px; max-height: 80%; }
+}
