@@ -155,7 +155,7 @@ export function HomePanel(p: {
   )
 }
 
-const PAD = [['left', 'Turn left', 'M15 5 8 12l7 7'], ['right', 'Turn right', 'm9 5 7 7-7 7'], ['down', 'Brake', 'm5 9 7 7 7-7'], ['up', 'Go forward', 'm5 15 7-7 7 7']] as const
+const PAD = [['left', 'Turn left', 'M15 5 8 12l7 7'], ['right', 'Turn right', 'm9 5 7 7-7 7'], ['down', 'Brake or reverse', 'm5 9 7 7 7-7'], ['up', 'Go forward', 'm5 15 7-7 7 7']] as const
 
 /** Hold-to-drive buttons. */
 export function DrivePad({ onPress }: { onPress(k: keyof Controls, on: boolean): void }) {
@@ -216,7 +216,7 @@ export function RidePanel({ ride, routeLength, auto, pace, onAuto, onPace, onScr
           <div role="group" aria-label="Speed">
             {PACES.map((n) => <button key={n} aria-pressed={pace === n} onClick={() => onPace(n)}>{n}×</button>)}
           </div>
-          <p className="hint">Hold the arrow buttons or keys to drive yourself.</p>
+          <p className="hint">Hold ▲ to go, ◀ ▶ to steer, ▼ to brake or reverse. Arrow keys work too.</p>
         </div>
       ) : (
         <p className="hint">The vehicle moves when you move. Keep this screen open. <button className="link" onClick={onScreen}>Drive on screen</button></p>

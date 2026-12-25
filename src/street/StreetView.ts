@@ -1,6 +1,7 @@
 import * as T from 'three'
-import { distanceM, type LngLat, type VehicleType } from '../lib/geo'
-import { buildVehicle } from '../map/vehicles'
+import type { Pose } from '../lib/driver'
+import type { LngLat, VehicleType } from '../lib/geo'
+import { Rig } from '../map/vehicles'
 import { City } from './city'
 import * as tex from './textures'
 import { loadTile, Local, nearest, snapToRoad, type Pt, type Sign } from './tiles'
@@ -17,8 +18,7 @@ export class StreetView {
   private city = new City()
   private traffic = new Traffic()
   private ground: T.Mesh
-  private rider = new T.Group()
-  private wheels: T.Object3D[] = []
+  private rig: Rig
   private route: T.Mesh
   private goal = new T.Group()
   private boards = new Map<Sign, T.Sprite>()
@@ -26,7 +26,10 @@ export class StreetView {
   private loading = new Set<string>()
   private failed = new Map<string, number>()
   private at: Pt | null = null
-  private heading = 0
+  private yaw = 0
+  private pull = 0
+  private bend = 0
+  private rolled = 0
   private look = 0
   private dragging = false
   private size = [0, 0, 0, 0]
@@ -57,11 +60,7 @@ export class StreetView {
     this.sun.shadow.normalBias = 0.06
     Object.assign(this.sun.shadow.camera, { left: -48, right: 48, top: 48, bottom: -48, near: 1, far: 220 })
 
-    const model = buildVehicle(vehicle)
-    model.traverse((o) => (o.castShadow = true))
-    this.wheels = model.children.filter((c) => c.name === 'wheel')
-    this.rider.add(model)
-    this.rider.position.y = 0.09
+    this.rig = new Rig(vehicle)
 
     this.route = new T.Mesh(new T.BufferGeometry(), new T.MeshBasicMaterial({ color: '#2f7be0', transparent: true, opacity: 0.55, depthWrite: false }))
     this.route.renderOrder = 1
@@ -74,7 +73,7 @@ export class StreetView {
     this.goal.add(pin, ball, ring)
     this.goal.visible = false
 
-    this.scene.add(dome, this.ground, new T.HemisphereLight('#dff0ff', '#a59a82', 2.1), this.sun, this.sun.target, this.city.group, this.traffic.group, this.rider, this.route, this.goal)
+    this.scene.add(dome, this.ground, new T.HemisphereLight('#dff0ff', '#a59a82', 2.1), this.sun, this.sun.target, this.city.group, this.traffic.group, this.rig.group, this.route, this.goal)
     this.watchDrag()
   }
 
@@ -185,55 +184,53 @@ export class StreetView {
     if (best.name !== this.roadName) this.on.road((this.roadName = best.name))
   }
 
-  /** For steering by hand: stay between the kerbs, and straighten along the road when not turning. */
-  guide(where: LngLat, headingDeg: number, steering: boolean): { at: LngLat; heading: number } | null {
-    let p = this.local.fromLngLat(where)
-    const roads = this.city.roadsNear(p, 40)
-    if (!roads.length) return null
-    let edge = { over: Infinity, at: p, half: 0, d: 0 }
-    for (const r of roads) {
-      const n = nearest(p, r.pts)
-      if (n.d - r.width / 2 < edge.over) edge = { over: n.d - r.width / 2, at: n.at, half: r.width / 2, d: n.d }
-    }
-    // Further out than this means no road is mapped here, so let the rider move freely.
-    if (edge.over > 0.5 && edge.over < 14) {
-      const k = (edge.half + 0.5) / edge.d
-      p = [edge.at[0] + (p[0] - edge.at[0]) * k, edge.at[1] + (p[1] - edge.at[1]) * k]
-    }
-    let heading = headingDeg
-    const lane = steering ? null : snapToRoad(p, headingDeg, roads, 12)
-    if (lane) {
-      const turn = ((lane.heading - heading + 540) % 360) - 180
-      heading += turn * 0.18
-      p = [p[0] + (lane.at[0] - p[0]) * 0.08, p[1] + (lane.at[1] - p[1]) * 0.08]
-    }
-    return { at: this.local.toLngLat(p), heading }
+  lane(where: LngLat, headingDeg: number, reach: number): { at: LngLat; heading: number } | null {
+    const p = this.local.fromLngLat(where)
+    const l = snapToRoad(p, headingDeg, this.city.roadsNear(p), reach)
+    return l && { at: this.local.toLngLat(l.at), heading: l.heading }
   }
 
-  frame(where: LngLat, headingDeg: number, dtMs: number, last: LngLat, steered = false) {
-    const dt = dtMs / 1000
-    const raw = this.local.fromLngLat(where)
-    const snapped = steered ? null : snapToRoad(raw, headingDeg, this.city.roadsNear(raw))
-    const want = snapped?.at ?? raw
-    const jump = !this.at || Math.hypot(want[0] - this.at[0], want[1] - this.at[1]) > 60
-    const k = jump ? 1 : 1 - Math.exp(-dt / 0.25)
-    this.at = jump ? want : [this.at![0] + (want[0] - this.at![0]) * k, this.at![1] + (want[1] - this.at![1]) * k]
-    const p = this.at
+  kerb(where: LngLat): LngLat | null {
+    const p = this.local.fromLngLat(where)
+    let edge = { over: Infinity, at: p, room: 0, d: 0 }
+    for (const r of this.city.roadsNear(p)) {
+      const n = nearest(p, r.pts)
+      const room = Math.max(0.5, r.width / 2 - 0.7) // the vehicle is about 1.2 m wide
+      if (n.d - room < edge.over) edge = { over: n.d - room, at: n.at, room, d: n.d }
+    }
+    // Further out than this means no road is mapped here, so let the rider move freely.
+    if (edge.over <= 0 || edge.over > 14) return null
+    const k = edge.room / edge.d
+    return this.local.toLngLat([edge.at[0] + (p[0] - edge.at[0]) * k, edge.at[1] + (p[1] - edge.at[1]) * k])
+  }
 
-    const target = (-(snapped?.heading ?? headingDeg) * Math.PI) / 180
-    this.heading += Math.atan2(Math.sin(target - this.heading), Math.cos(target - this.heading)) * (jump ? 1 : 1 - Math.exp(-dt / 0.35))
-    const rolled = distanceM(last, where)
-    for (const w of this.wheels) w.rotation.x -= rolled / w.userData.r
-    this.rider.position.set(p[0], 0.09 + (rolled > 0.002 ? Math.sin(performance.now() / 70) * 0.008 : 0), p[1])
-    this.rider.rotation.y = this.heading
+  frame(pose: Pose, dt: number) {
+    const p = this.local.fromLngLat(pose.at)
+    const heading = (-pose.heading * Math.PI) / 180
+    const jump = !this.at || Math.hypot(p[0] - this.at[0], p[1] - this.at[1]) > 30
+    this.at = p
+    const ease = (seconds: number) => (jump ? 1 : 1 - Math.exp(-dt / seconds))
 
+    this.rolled += pose.rolled
+    this.rig.move(dt, pose.rolled, pose.v, pose.steer)
+    // Uneven tarmac: the shake comes from the ground covered, so a standing vehicle is still.
+    const bumps = Math.sin(this.rolled * 2.3) * 0.006 + Math.sin(this.rolled * 5.9) * 0.004
+    this.rig.group.position.set(p[0], 0.09 + bumps * Math.min(1, Math.abs(pose.v) / 3), p[1])
+    this.rig.group.rotation.y = heading
+
+    // The camera trails the vehicle: it swings round after a turn, drops back with speed and looks into the bend.
+    this.yaw += Math.atan2(Math.sin(heading - this.yaw), Math.cos(heading - this.yaw)) * ease(0.42)
+    this.pull += (Math.max(0, pose.v) - this.pull) * ease(0.8)
+    this.bend += (pose.steer * Math.min(1, Math.abs(pose.v) / 2) - this.bend) * ease(0.35)
     if (!this.dragging) this.look *= Math.exp(-dt / 0.4)
-    const yaw = this.heading + this.look
+    const yaw = this.yaw + this.look
     const [bx, bz] = [Math.sin(yaw), Math.cos(yaw)] // straight behind
-    const portrait = this.camera.aspect < 1
-    const back = portrait ? 7.4 : 6.6
-    this.camera.position.set(p[0] + bx * back, 3.3, p[1] + bz * back)
-    this.camera.lookAt(p[0] - bx * 9, 1.5, p[1] - bz * 9)
+    // Look at the middle of the vehicle, not at its rear axle.
+    const [mx, mz] = [p[0] - Math.sin(heading) * 0.8, p[1] - Math.cos(heading) * 0.8]
+    const back = (this.camera.aspect < 1 ? 7.4 : 6.6) + this.pull * 0.14
+    this.camera.position.set(mx + bx * back, 3.1 + this.pull * 0.05, mz + bz * back)
+    const ahead = yaw - this.bend * 0.35
+    this.camera.lookAt(mx - Math.sin(ahead) * 9, 1.5, mz - Math.cos(ahead) * 9)
     this.scene.getObjectByName('dome')!.position.set(this.camera.position.x, 0, this.camera.position.z)
     this.ground.position.set(p[0], -0.1, p[1])
     // Move the shadow area in steps so its edges do not shimmer.
@@ -243,14 +240,14 @@ export class StreetView {
     this.goal.children[1].position.y = 10 + Math.sin(performance.now() / 400) * 0.25
 
     this.city.update(p)
-    this.traffic.update(Math.min(dt, 0.1), p, this.city)
+    this.traffic.update(Math.min(dt, 0.1), p, this.rig.group.rotation.y, dt > 0 ? pose.rolled / dt : 0, this.city)
     if (performance.now() - this.lastSlow > 700) {
       this.lastSlow = performance.now()
       this.fetchAround(p)
       this.placeBoards(p)
     }
     this.renderer.render(this.scene, this.camera)
-    this.adapt(dtMs)
+    this.adapt(dt * 1000)
   }
 
   /** Slower phones get a simpler picture instead of a jerky one. */

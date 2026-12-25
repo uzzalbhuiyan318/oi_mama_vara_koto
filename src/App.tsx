@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Driver, TICK_MS, type Controls } from './lib/driver'
+import { Driver, GpsFollower, type Controls } from './lib/driver'
 import { distanceM, pathLength, pointAlong, type LngLat, type Place, type VehicleType } from './lib/geo'
 import { holdScreen, isPhone, locateOnce, watchGps, type GpsProblem } from './lib/location'
 import { findRoute, placeName } from './lib/services'
@@ -10,6 +10,7 @@ import { vehiclePictures } from './map/vehicles'
 import { DrivePad, FarePanel, HistoryPanel, HomePanel, RidePanel, SummaryPanel } from './panels'
 
 const ARRIVED_M = 45
+const ARRIVED_ON_SCREEN_M = 14
 const DEMO_END: Place = { name: 'New Market', at: [90.3838, 23.7333] }
 // Used when no router answers, so the demo always works.
 const DEMO_PATH: LngLat[] = [DHAKA, [90.3957, 23.7326], [90.3869, 23.7325], DEMO_END.at]
@@ -37,6 +38,7 @@ export function App() {
   const keepRiding = useRef(false)
   const screenRef = useRef<Screen>('home')
   const driver = useRef<Driver | null>(null)
+  const gps = useRef<GpsFollower | null>(null)
   const route = useRef<LngLat[] | null>(null)
   const pickingRef = useRef<'from' | 'to'>('to')
 
@@ -107,12 +109,12 @@ export function App() {
     return result === 'moved' ? 'moved' : 'other'
   }
 
-  function checkArrival(at: LngLat) {
+  function checkArrival(at: LngLat, within: number) {
     const r = ride.current
     if (!r?.destination || r.endedAt || keepRiding.current || r.track.distance === 0) return
     // The road can end a little before the place itself, so reaching either one counts.
     const ends = [r.destination.at, ...(route.current ? [route.current.at(-1)!] : [])]
-    if (Math.min(...ends.map((e) => distanceM(at, e))) < ARRIVED_M) finish(true)
+    if (Math.min(...ends.map((e) => distanceM(at, e))) < within) finish(true)
   }
 
   function onGps(fix: Fix) {
@@ -121,9 +123,10 @@ export function App() {
     setNotice('')
     const r = ride.current
     if (result !== 'moved' || !r) return
-    map.current?.moveTo(fix.at, r.track.heading, r.track.path, 1100)
+    gps.current?.push(fix.at, r.track.heading)
+    map.current?.showTrail(r.track.path)
     keepActive(r)
-    checkArrival(fix.at)
+    checkArrival(fix.at, ARRIVED_M)
   }
 
   function follow(r: ActiveRide, path: LngLat[] | null) {
@@ -134,38 +137,44 @@ export function App() {
     setNotice(r.demo ? '' : 'Finding your GPS position…')
     map.current?.showMe(null)
     map.current?.showRoute(path ?? [])
-    const at = r.track.path.at(-1) ?? from?.at ?? path?.[0] ?? DHAKA
-    const heading = path ? pointAlong(path, 1).heading : r.track.heading
-    map.current?.showStart(r.track.path[0] ?? at)
-    map.current?.startRide(r.vehicle, at, heading)
-    setScreen('ride')
+    const m = map.current
+    if (!m) return
+    // On screen the ride begins on the road itself, not inside the building the rider may be in.
+    const at = r.track.path.at(-1) ?? (r.demo ? path?.[0] : undefined) ?? from?.at ?? path?.[0] ?? DHAKA
+    const heading = path && r.track.path.length < 2 ? pointAlong(path, 1).heading : r.track.heading
+    m.showStart(r.track.path[0] ?? at)
 
     stop.current()
     const release = holdScreen()
     let end: () => void
     if (r.demo) {
-      const d = new Driver(
-        at, heading, path, r.track.last?.t ?? r.startedAt,
-        (p, h, steering) => map.current?.guide(p, h, steering) ?? null,
+      const d = (driver.current = new Driver(
+        at, heading, r.vehicle, path, r.track.last?.t ?? r.startedAt, m.streets,
         (s) => {
           record({ at: s.at, t: s.t, acc: 5, speed: s.speed })
           setAuto(s.auto)
           const now = ride.current
           if (!now || now.endedAt) return
-          map.current?.moveTo(s.at, s.heading, now.track.path, TICK_MS, !s.auto)
-          checkArrival(s.at)
+          m.showTrail(now.track.path)
+          // Driving by itself, it goes on to the very end of the route and stops there.
+          if (!s.auto) checkArrival(s.at, ARRIVED_ON_SCREEN_M)
         },
-        () => finish(true),
-      )
-      driver.current = d
+        () => (keepRiding.current ? setAuto(false) : finish(true)),
+      ))
       setAuto(d.auto)
       setPace(d.pace)
-      d.start()
+      m.startRide(r.vehicle, at, heading, d)
+      end = () => (driver.current = null)
+    } else {
+      const g = (gps.current = new GpsFollower(at, heading, r.vehicle, m.streets))
+      m.startRide(r.vehicle, at, heading, g)
+      const unwatch = watchGps(onGps, (p) => setNotice(GPS_TEXT[p]))
       end = () => {
-        d.stop()
-        driver.current = null
+        unwatch()
+        gps.current = null
       }
-    } else end = watchGps(onGps, (p) => setNotice(GPS_TEXT[p]))
+    }
+    setScreen('ride')
     stop.current = () => {
       stop.current = () => {}
       end()

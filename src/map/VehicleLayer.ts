@@ -1,7 +1,8 @@
 import { MercatorCoordinate, type CustomLayerInterface, type CustomRenderMethodInput, type Map as MlMap } from 'maplibre-gl'
 import * as T from 'three'
+import type { Pose } from '../lib/driver'
 import type { LngLat, VehicleType } from '../lib/geo'
-import { buildVehicle, lights } from './vehicles'
+import { lights, Rig } from './vehicles'
 
 /** Draws the moving 3D vehicle inside the map's own WebGL scene. */
 export class VehicleLayer implements CustomLayerInterface {
@@ -15,7 +16,7 @@ export class VehicleLayer implements CustomLayerInterface {
   private scene = new T.Scene()
   private ground = new T.Scene()
   private camera = new T.Camera()
-  private model: T.Group | null = null
+  private rig: Rig | null = null
   private kind: VehicleType | null = null
 
   onAdd(map: MlMap, gl: WebGLRenderingContext | WebGL2RenderingContext) {
@@ -26,26 +27,27 @@ export class VehicleLayer implements CustomLayerInterface {
     const shadow = new T.Mesh(new T.CircleGeometry(1, 32), new T.MeshBasicMaterial({ color: '#10242b', transparent: true, opacity: 0.28, depthTest: false, depthWrite: false }))
     shadow.rotation.x = -Math.PI / 2
     shadow.scale.set(0.8, 1.6, 1)
+    shadow.position.z = -0.7
     this.ground.add(shadow)
   }
 
   show(kind: VehicleType | null) {
     if (kind === this.kind) return
-    if (this.model) this.scene.remove(this.model)
+    if (this.rig) this.scene.remove(this.rig.group)
     this.kind = kind
-    this.model = kind ? buildVehicle(kind) : null
-    if (this.model) this.scene.add(this.model)
+    this.rig = kind ? new Rig(kind) : null
+    if (this.rig) this.scene.add(this.rig.group)
     this.map?.triggerRepaint()
   }
 
-  roll(metres: number) {
-    this.model?.children.forEach((c) => {
-      if (c.name === 'wheel') c.rotation.x -= metres / c.userData.r
-    })
+  move(dt: number, pose: Pose) {
+    this.at = pose.at
+    this.heading = pose.heading
+    this.rig?.move(dt, pose.rolled, pose.v, pose.steer)
   }
 
   render(_gl: WebGLRenderingContext | WebGL2RenderingContext, args: CustomRenderMethodInput) {
-    if (!this.model) return
+    if (!this.rig) return
     const c = MercatorCoordinate.fromLngLat(this.at)
     // Drawn larger than life so it stays about the same size on screen at any zoom.
     const metresPerPixel = (78271.5 * Math.cos((this.at[1] * Math.PI) / 180)) / 2 ** this.map.getZoom()

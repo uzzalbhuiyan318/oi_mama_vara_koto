@@ -25,15 +25,25 @@ function tube(g: T.Object3D, a: number[], b: number[], r: number, m: T.Material)
   g.add(mesh)
 }
 
-function wheel(g: T.Object3D, r: number, thick: number, x: number, z: number, spokes: number) {
+function wheel(g: T.Object3D, r: number, thick: number, x: number, z: number, spokes: number, y = r) {
   const w = new T.Group()
   w.name = 'wheel'
   w.userData.r = r
-  w.position.set(x, r, z)
+  w.position.set(x, y, z)
   add(w, new T.TorusGeometry(r - thick, thick, 8, 28), mat(DARK), 0, 0, 0, 0, Math.PI / 2)
   add(w, new T.CylinderGeometry(thick * 1.4, thick * 1.4, thick * 3, 10), mat(YELLOW), 0, 0, 0, 0, 0, Math.PI / 2)
   for (let i = 0; i < spokes; i++) add(w, box(0.02, (r - thick) * 2, spokes > 4 ? 0.018 : 0.07), mat(STEEL), 0, 0, 0, (i * Math.PI) / spokes)
   g.add(w)
+}
+
+/** The part that turns with the handlebar. It pivots on the front wheel's centre, around the fork. */
+function steering(g: T.Object3D, y: number, z: number, axis: T.Vector3) {
+  const s = new T.Group()
+  s.name = 'steering'
+  s.position.set(0, y, z)
+  s.userData.axis = axis.normalize()
+  g.add(s)
+  return s
 }
 
 function person(g: T.Object3D, x: number, seat: number, z: number, shirt: string, legs: string, hands?: number[]) {
@@ -52,14 +62,15 @@ function rickshaw(): T.Group {
   const g = new T.Group()
   const frame = mat(TEAL, { metalness: 0.3 })
   for (const x of [-0.56, 0.56]) wheel(g, 0.4, 0.035, x, 0.55, 8)
-  wheel(g, 0.4, 0.035, 0, -1.25, 8)
+  const front = steering(g, 0.4, -1.25, new T.Vector3(0, 0.78, 0.3))
+  wheel(front, 0.4, 0.035, 0, 0, 8, 0)
   tube(g, [-0.56, 0.4, 0.55], [0.56, 0.4, 0.55], 0.03, frame)
   tube(g, [0, 0.45, 0.4], [0, 0.42, -0.45], 0.035, frame)
   tube(g, [0, 0.42, -0.45], [0, 1.0, -0.33], 0.035, frame)
   tube(g, [0, 0.42, -0.45], [0, 0.95, -1.0], 0.035, frame)
   tube(g, [0, 0.93, -0.35], [0, 1.0, -1.0], 0.03, frame)
-  tube(g, [0, 0.4, -1.25], [0, 1.18, -0.95], 0.03, frame)
-  tube(g, [-0.28, 1.18, -0.92], [0.28, 1.18, -0.92], 0.025, mat(STEEL, { metalness: 0.6 }))
+  tube(front, [0, 0, 0], [0, 0.78, 0.3], 0.03, frame)
+  tube(front, [-0.28, 0.78, 0.33], [0.28, 0.78, 0.33], 0.025, mat(STEEL, { metalness: 0.6 }))
   add(g, box(0.18, 0.07, 0.28), mat(DARK), 0, 1.03, -0.33)
   // passenger bench, painted panels and footboard
   add(g, box(0.96, 0.08, 0.5), mat(TEAL), 0, 0.5, 0.02)
@@ -90,7 +101,7 @@ function tesla(): T.Group {
   const body = mat('#13a0a8', { metalness: 0.2, roughness: 0.4 })
   const glass = mat('#bfe6f2', { transparent: true, opacity: 0.45, roughness: 0.1 })
   for (const x of [-0.56, 0.56]) wheel(g, 0.27, 0.06, x, 0.75, 3)
-  wheel(g, 0.27, 0.06, 0, -1.15, 3)
+  wheel(steering(g, 0.27, -1.15, new T.Vector3(0, 1, 0)), 0.27, 0.06, 0, 0, 3, 0)
   add(g, box(1.16, 0.1, 2.2), mat(DARK), 0, 0.36, 0.05)
   add(g, box(1.2, 0.42, 0.95), body, 0, 0.6, 0.72)
   // rounded nose with a headlamp
@@ -116,6 +127,41 @@ function tesla(): T.Group {
 }
 
 export const buildVehicle = (type: VehicleType) => (type === 'rickshaw' ? rickshaw() : tesla())
+
+const REAR_AXLE = { rickshaw: 0.55, tesla: 0.75 }
+const ease = (dt: number, seconds: number) => 1 - Math.exp(-dt / seconds)
+
+/** A vehicle whose wheels roll, handlebar turns and body leans. Its origin is the ground under the rear axle. */
+export class Rig {
+  readonly group = new T.Group()
+  private model: T.Group
+  private wheels: T.Object3D[] = []
+  private front: T.Object3D | undefined
+  private lastV = 0
+  private push = 0
+
+  constructor(kind: VehicleType) {
+    this.model = buildVehicle(kind)
+    this.model.position.z = -REAR_AXLE[kind]
+    this.model.traverse((o) => {
+      o.castShadow = true
+      if (o.name === 'wheel') this.wheels.push(o)
+      if (o.name === 'steering') this.front = o
+    })
+    this.group.add(this.model)
+  }
+
+  move(dt: number, rolled: number, v: number, steer: number) {
+    for (const w of this.wheels) w.rotation.x -= rolled / w.userData.r
+    this.front?.quaternion.setFromAxisAngle(this.front.userData.axis, -steer)
+    // The body leans out of a bend, and rocks back when pulling away.
+    const side = (v * v * Math.tan(steer)) / 1.85
+    this.model.rotation.z += (side * 0.02 - this.model.rotation.z) * ease(dt, 0.18)
+    if (dt > 0) this.push += (Math.max(-4, Math.min(4, (v - this.lastV) / dt)) - this.push) * ease(dt, 0.2)
+    this.lastV = v
+    this.model.rotation.x = this.push * 0.009
+  }
+}
 
 export function lights(): T.Object3D[] {
   const sun = new T.DirectionalLight('#fff3d6', 2.4)

@@ -56,7 +56,8 @@ Trips stay in the browser on your phone. Clearing browser data deletes them. Sea
 
 - `src/App.tsx`: journey flow. `src/panels.tsx`: the screens.
 - `src/lib/tracker.ts`: turns noisy GPS into distance and speed.
-- `src/lib/driver.ts`: on-screen driving.
+- `src/lib/motion.ts`: how a three-wheeler speeds up, brakes and turns.
+- `src/lib/driver.ts`: moves the vehicle every frame, by route, by hand or through GPS positions.
 - `src/map/RideMap.ts`: map and follow camera. `src/map/vehicles.ts`: 3D models.
 - `src/street/`: the Street view. `tiles.ts` reads map data, `city.ts` builds the scene, `StreetView.ts` runs it.
 - `src/lib/store.ts`: saved trips and the ride in progress.

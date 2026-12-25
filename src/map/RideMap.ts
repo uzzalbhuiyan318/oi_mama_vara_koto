@@ -1,7 +1,8 @@
 import { LngLatBounds, Map as MlMap, Marker, setWorkerUrl, type GeoJSONSource, type PaddingOptions } from 'maplibre-gl'
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url'
 import 'maplibre-gl/dist/maplibre-gl.css'
-import { distanceM, type LngLat, type VehicleType } from '../lib/geo'
+import type { Mover, Streets } from '../lib/driver'
+import type { LngLat, VehicleType } from '../lib/geo'
 import { StreetView } from '../street/StreetView'
 import { mapStyle } from './style'
 import { VehicleLayer } from './VehicleLayer'
@@ -24,7 +25,7 @@ export class RideMap {
   private destination = new Marker({ element: pin('pin'), anchor: 'bottom' })
   private me = new Marker({ element: pin('me') })
   private start = new Marker({ element: pin('pin start'), anchor: 'bottom' })
-  private steered = false
+  private mover: Mover | null = null
   private trail: LngLat[] | null = null
   private ready: Promise<void>
   private view: View = 'free'
@@ -34,11 +35,6 @@ export class RideMap {
   private pad: PaddingOptions = { top: 0, right: 0, bottom: 0, left: 0 }
   private raf = 0
   private lastFrame = 0
-  private from: LngLat = DHAKA
-  private to: LngLat = DHAKA
-  private legStart = 0
-  private legMs = 1
-  private heading = 0
   private aim: () => void = () => {}
   private calm = matchMedia('(prefers-reduced-motion: reduce)').matches
 
@@ -162,7 +158,11 @@ export class RideMap {
     if (at && fly) this.flyTo(at, 16.5)
   }
 
-  guide = (at: LngLat, heading: number, steering: boolean) => this.street?.guide(at, heading, steering) ?? null
+  /** The street as the moving vehicle sees it. */
+  readonly streets: Streets = {
+    lane: (at, heading, reach) => this.street?.lane(at, heading, reach) ?? null,
+    kerb: (at) => this.street?.kerb(at) ?? null,
+  }
 
   private async setLine(id: 'route' | 'trail', path: LngLat[]) {
     await this.ready
@@ -182,9 +182,10 @@ export class RideMap {
     this.aim()
   }
 
-  startRide(vehicle: VehicleType, at: LngLat, heading: number) {
-    this.from = this.to = this.vehicle.at = at
-    this.heading = this.vehicle.heading = heading
+  startRide(vehicle: VehicleType, at: LngLat, heading: number, mover: Mover) {
+    this.mover = mover
+    this.vehicle.at = at
+    this.vehicle.heading = heading
     void this.ready.then(() => this.vehicle.show(vehicle))
     this.setView(this.openStreet(vehicle, at) ? 'street' : 'ride')
     cancelAnimationFrame(this.raf)
@@ -192,14 +193,7 @@ export class RideMap {
     this.raf = requestAnimationFrame(this.frame)
   }
 
-  /** The vehicle glides to each new position over the time until the next one is expected. */
-  moveTo(at: LngLat, heading: number, trail: LngLat[], ms: number, steered = false) {
-    this.steered = steered
-    this.from = this.vehicle.at
-    this.to = at
-    this.heading = heading
-    this.legStart = performance.now()
-    this.legMs = ms
+  showTrail(trail: LngLat[]) {
     if (trail === this.trail) return
     this.trail = trail
     void this.setLine('trail', trail.length > 1 ? trail : [])
@@ -216,6 +210,7 @@ export class RideMap {
   endRide(path: LngLat[]) {
     cancelAnimationFrame(this.raf)
     this.raf = 0
+    this.mover = null
     this.view = 'free'
     this.closeStreet()
     void this.ready.then(() => this.vehicle.show(null))
@@ -233,20 +228,16 @@ export class RideMap {
 
   private frame = (now: number) => {
     this.raf = requestAnimationFrame(this.frame)
-    const dt = Math.min(100, now - this.lastFrame)
+    const dt = Math.min(250, now - this.lastFrame)
     this.lastFrame = now
-    const f = Math.min(1, (now - this.legStart) / this.legMs)
-    const at: LngLat = [this.from[0] + (this.to[0] - this.from[0]) * f, this.from[1] + (this.to[1] - this.from[1]) * f]
-    const last = this.vehicle.at
-    this.vehicle.at = at
+    const pose = this.mover!.frame(dt / 1000)
+    if (!this.raf) return // that step ended the ride
+    this.vehicle.move(dt / 1000, pose)
     if (this.view === 'street') {
-      this.vehicle.heading = this.heading
-      this.street?.frame(at, this.heading, dt, last, this.steered)
+      this.street?.frame(pose, dt / 1000)
       return
     }
-    this.vehicle.roll(distanceM(last, at))
     const ease = (ms: number) => (this.calm ? 1 : 1 - Math.exp(-dt / ms))
-    this.vehicle.heading += turn(this.vehicle.heading, this.heading) * ease(180)
     if (this.view === 'free') {
       this.map.triggerRepaint()
       return
@@ -254,7 +245,7 @@ export class RideMap {
     const want = VIEWS[this.view]
     const bearing = this.map.getBearing()
     this.map.jumpTo({
-      center: at,
+      center: pose.at,
       zoom: this.map.getZoom() + (want.zoom - this.map.getZoom()) * ease(350),
       pitch: this.map.getPitch() + (want.pitch - this.map.getPitch()) * ease(350),
       bearing: bearing + turn(bearing, this.view === 'top' ? 0 : this.vehicle.heading) * ease(500),
