@@ -396,7 +396,7 @@ export function App() {
     const fit = () => {
       const wide = innerWidth >= 860
       el.parentElement!.style.setProperty('--sheet', `${wide ? 0 : el.offsetHeight}px`)
-      map.current?.setPadding(wide ? { left: el.offsetWidth + 24, bottom: 0, top: 0, right: 0 } : { left: 0, right: 0, top: 40, bottom: Math.min(el.offsetHeight, innerHeight * 0.62) })
+      map.current?.setPadding(wide ? { left: el.offsetWidth + 24, bottom: 0, top: 0, right: 0 } : { left: 0, right: 0, top: 40, bottom: Math.min(el.offsetHeight, innerHeight * 0.82) })
     }
     const ro = new ResizeObserver(fit)
     ro.observe(el)
