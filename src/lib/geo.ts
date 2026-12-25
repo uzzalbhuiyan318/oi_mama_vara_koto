@@ -36,6 +36,24 @@ export function pointAlong(path: LngLat[], metres: number): { at: LngLat; headin
   return { at: path[path.length - 1], heading: 0 }
 }
 
+/** How far along a path the closest point to p is, and how far away that point lies. */
+export function alongPath(path: LngLat[], p: LngLat): { along: number; d: number } {
+  const k = Math.cos(p[1] * RAD)
+  let best = { along: 0, d: Infinity }
+  let done = 0
+  for (let i = 1; i < path.length; i++) {
+    const [a, b] = [path[i - 1], path[i]]
+    const [dx, dy] = [(b[0] - a[0]) * k, b[1] - a[1]]
+    const len2 = dx * dx + dy * dy
+    const f = len2 ? Math.max(0, Math.min(1, ((p[0] - a[0]) * k * dx + (p[1] - a[1]) * dy) / len2)) : 0
+    const d = distanceM(p, [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f])
+    const l = distanceM(a, b)
+    if (d < best.d) best = { along: done + l * f, d }
+    done += l
+  }
+  return best
+}
+
 export const formatDistance = (m: number) => (m < 1000 ? `${Math.round(m)} m` : `${(m / 1000).toFixed(m < 10000 ? 2 : 1)} km`)
 
 export function formatDuration(ms: number): string {

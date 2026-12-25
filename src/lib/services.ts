@@ -7,14 +7,16 @@ import { pathLength, type LngLat, type Place } from './geo'
 export const TILES_URL = 'https://tiles.openfreemap.org/planet'
 export const GLYPHS_URL = 'https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf'
 const PHOTON = 'https://photon.komoot.io'
+// Backup only. Its usage policy forbids searching while the user types, so call it on an explicit request.
+const NOMINATIM = 'https://nominatim.openstreetmap.org'
 const ROUTERS = [
   'https://routing.openstreetmap.de/routed-bike/route/v1/driving/', // rickshaws use lanes like bikes do
   'https://router.project-osrm.org/route/v1/driving/',
 ]
 const BANGLADESH = '88.0,20.5,92.7,26.7'
 
-async function getJson(url: string, signal?: AbortSignal) {
-  const timeout = AbortSignal.timeout(10_000)
+async function getJson(url: string, signal?: AbortSignal, ms = 10_000) {
+  const timeout = AbortSignal.timeout(ms)
   const res = await fetch(url, { signal: signal ? AbortSignal.any([signal, timeout]) : timeout })
   if (!res.ok) throw new Error(`HTTP ${res.status}`)
   return res.json()
@@ -29,13 +31,34 @@ function toPlace(f: any): Place {
 
 export async function searchPlaces(q: string, near: LngLat, signal: AbortSignal): Promise<Place[]> {
   const params = new URLSearchParams({ q, limit: '6', lang: 'en', bbox: BANGLADESH, lon: near[0].toFixed(3), lat: near[1].toFixed(3) })
-  return (await getJson(`${PHOTON}/api?${params}`, signal)).features.map(toPlace)
+  return (await getJson(`${PHOTON}/api?${params}`, signal, 5000)).features.map(toPlace)
+}
+
+function fromNominatim(r: any): Place {
+  const parts = String(r.display_name).split(', ')
+  const name = r.name || parts[0]
+  return { name, detail: parts.filter((x) => x !== name).slice(0, 3).join(', '), at: [Number(r.lon), Number(r.lat)] }
+}
+
+/** For when the user presses Enter or the search button. */
+export async function searchPlacesBackup(q: string, near: LngLat, signal: AbortSignal): Promise<Place[]> {
+  const [x, y] = near
+  const params = new URLSearchParams({
+    q, format: 'jsonv2', limit: '6', countrycodes: 'bd', 'accept-language': 'en', viewbox: [x - 0.3, y + 0.3, x + 0.3, y - 0.3].map((n) => n.toFixed(2)).join(),
+  })
+  return (await getJson(`${NOMINATIM}/search?${params}`, signal)).map(fromNominatim)
 }
 
 export async function placeName(at: LngLat): Promise<string | null> {
   try {
-    const r = await getJson(`${PHOTON}/reverse?lon=${at[0]}&lat=${at[1]}&lang=en`)
-    return r.features[0] ? toPlace(r.features[0]).name : null
+    const r = await getJson(`${PHOTON}/reverse?lon=${at[0]}&lat=${at[1]}&lang=en`, undefined, 4000)
+    if (r.features[0]) return toPlace(r.features[0]).name
+  } catch {
+    // ask the backup
+  }
+  try {
+    const r = await getJson(`${NOMINATIM}/reverse?format=jsonv2&lon=${at[0]}&lat=${at[1]}&accept-language=en&zoom=17`, undefined, 6000)
+    return r.display_name ? fromNominatim(r).name : null
   } catch {
     return null
   }

@@ -23,6 +23,9 @@ export class RideMap {
   private vehicle = new VehicleLayer()
   private destination = new Marker({ element: pin('pin'), anchor: 'bottom' })
   private me = new Marker({ element: pin('me') })
+  private start = new Marker({ element: pin('pin start'), anchor: 'bottom' })
+  private steered = false
+  private trail: LngLat[] | null = null
   private ready: Promise<void>
   private view: View = 'free'
   private street: StreetView | null = null
@@ -42,7 +45,7 @@ export class RideMap {
   constructor(el: HTMLElement, private streetEl: HTMLElement, private on: Events) {
     this.map = new MlMap({
       container: el, style: mapStyle, center: DHAKA, zoom: 15.6, pitch: 55, bearing: -20, maxPitch: 75,
-      attributionControl: { compact: true, customAttribution: 'Search: Photon · Routes: FOSSGIS, OSRM' },
+      attributionControl: { compact: true, customAttribution: 'Search: Photon, Nominatim · Routes: FOSSGIS, OSRM' },
     })
     this.ready = new Promise((ok) => {
       this.map.on('style.load', () => {
@@ -153,6 +156,14 @@ export class RideMap {
     if (at && fly) this.flyTo(at, 16)
   }
 
+  showStart(at: LngLat | null, fly = false) {
+    if (at) this.start.setLngLat(at).addTo(this.map)
+    else this.start.remove()
+    if (at && fly) this.flyTo(at, 16.5)
+  }
+
+  guide = (at: LngLat, heading: number, steering: boolean) => this.street?.guide(at, heading, steering) ?? null
+
   private async setLine(id: 'route' | 'trail', path: LngLat[]) {
     await this.ready
     void this.map.getSource<GeoJSONSource>(id)?.setData(line(path))
@@ -182,12 +193,15 @@ export class RideMap {
   }
 
   /** The vehicle glides to each new position over the time until the next one is expected. */
-  moveTo(at: LngLat, heading: number, trail: LngLat[], ms: number) {
+  moveTo(at: LngLat, heading: number, trail: LngLat[], ms: number, steered = false) {
+    this.steered = steered
     this.from = this.vehicle.at
     this.to = at
     this.heading = heading
     this.legStart = performance.now()
     this.legMs = ms
+    if (trail === this.trail) return
+    this.trail = trail
     void this.setLine('trail', trail.length > 1 ? trail : [])
   }
 
@@ -206,12 +220,14 @@ export class RideMap {
     this.closeStreet()
     void this.ready.then(() => this.vehicle.show(null))
     void this.setLine('trail', path.length > 1 ? path : [])
+    if (path.length) this.showStart(path[0])
     this.fit(path)
   }
 
   clear() {
     this.endRide([])
     this.showRoute([])
+    this.showStart(null)
     this.showDestination(null)
   }
 
@@ -225,7 +241,7 @@ export class RideMap {
     this.vehicle.at = at
     if (this.view === 'street') {
       this.vehicle.heading = this.heading
-      this.street?.frame(at, this.heading, dt, last)
+      this.street?.frame(at, this.heading, dt, last, this.steered)
       return
     }
     this.vehicle.roll(distanceM(last, at))

@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { distanceM, pointAlong, type LngLat, type Place, type VehicleType } from './lib/geo'
-import { DEMO_TICK_MS, holdScreen, locateOnce, playDemo, watchGps, type GpsProblem } from './lib/location'
+import { Driver, TICK_MS, type Controls } from './lib/driver'
+import { distanceM, pathLength, pointAlong, type LngLat, type Place, type VehicleType } from './lib/geo'
+import { holdScreen, isPhone, locateOnce, watchGps, type GpsProblem } from './lib/location'
 import { findRoute, placeName } from './lib/services'
 import { deleteTrip, keepActive, listTrips, loadActive, saveTrip, type ActiveRide, type Trip } from './lib/store'
 import { addFix, newTrack, type Fix } from './lib/tracker'
 import { DHAKA, RideMap, type View } from './map/RideMap'
 import { vehiclePictures } from './map/vehicles'
-import { FarePanel, HistoryPanel, HomePanel, RidePanel, SummaryPanel } from './panels'
+import { DrivePad, FarePanel, HistoryPanel, HomePanel, RidePanel, SummaryPanel } from './panels'
 
 const ARRIVED_M = 45
 const DEMO_END: Place = { name: 'New Market', at: [90.3838, 23.7333] }
@@ -14,10 +15,16 @@ const DEMO_END: Place = { name: 'New Market', at: [90.3838, 23.7333] }
 const DEMO_PATH: LngLat[] = [DHAKA, [90.3957, 23.7326], [90.3869, 23.7325], DEMO_END.at]
 
 const GPS_TEXT: Record<GpsProblem, string> = {
-  denied: 'Location is blocked. Allow location for this site in your browser settings, or try the demo ride.',
-  unavailable: 'Your phone could not find its position. Turn on location and move near open sky.',
+  denied: 'Location is blocked. Allow location for this site in your browser settings, or choose your start point yourself.',
+  unavailable: 'Your phone could not find its position. Turn on location and move near open sky, or choose your start point yourself.',
 }
 
+const KEYS: Record<string, keyof Controls> = {
+  ArrowUp: 'up', KeyW: 'up', ArrowDown: 'down', KeyS: 'down', ArrowLeft: 'left', KeyA: 'left', ArrowRight: 'right', KeyD: 'right',
+}
+
+/** Where the journey begins. `live` means it is where the rider really is. */
+export interface Start extends Place { live: boolean }
 type Screen = 'home' | 'ride' | 'fare' | 'summary' | 'history'
 
 export function App() {
@@ -29,12 +36,18 @@ export function App() {
   const stop = useRef<() => void>(() => {})
   const keepRiding = useRef(false)
   const screenRef = useRef<Screen>('home')
+  const driver = useRef<Driver | null>(null)
+  const route = useRef<LngLat[] | null>(null)
+  const pickingRef = useRef<'from' | 'to'>('to')
 
   const [screen, setScreenState] = useState<Screen>('home')
   const [pics, setPics] = useState<Record<VehicleType, string> | null>(null)
   const [vehicle, setVehicle] = useState<VehicleType>('rickshaw')
   const [destination, setDestination] = useState<Place | null>(null)
-  const [me, setMe] = useState<LngLat | null>(null)
+  const [from, setFrom] = useState<Start | null>(null)
+  const [locating, setLocating] = useState(false)
+  const [auto, setAuto] = useState(false)
+  const [pace, setPace] = useState(3)
   const [agreed, setAgreed] = useState('')
   const [view, setView] = useState<View>('street')
   const [road, setRoad] = useState('')
@@ -57,51 +70,104 @@ export function App() {
     map.current?.showDestination(p?.at ?? null, fly)
   }, [])
 
-  const locate = useCallback(async () => {
+  const chooseStart = useCallback((p: Start | null, fly = true) => {
+    setFrom(p)
+    map.current?.showMe(p?.live ? p.at : null, fly)
+    map.current?.showStart(p && !p.live ? p.at : null, fly)
+    if (p) pickingRef.current = 'to'
+  }, [])
+
+  /** One click: the rider's live location becomes the start of the journey. */
+  const locate = useCallback(async (): Promise<Start | null> => {
+    setLocating(true)
     try {
-      const at = await locateOnce()
-      setMe(at)
+      const { at, acc } = await locateOnce()
+      const rough = acc > 100 ? `Accurate to about ${acc < 1000 ? `${Math.round(acc / 10) * 10} m` : `${Math.round(acc / 1000)} km`}` : undefined
+      const start: Start = { name: 'Your live location', detail: rough, at, live: true }
       setNotice('')
-      map.current?.showMe(at, true)
-      return at
+      chooseStart(start)
+      void placeName(at).then((name) => name && setFrom((f) => (f?.at === at ? { ...f, name: `Near ${name}` } : f)))
+      return start
     } catch (p) {
       setNotice(GPS_TEXT[p as GpsProblem])
       return null
+    } finally {
+      setLocating(false)
     }
-  }, [])
+  }, [chooseStart])
 
-  function onFix(fix: Fix) {
+  /** Adds one position to the ride, whether it came from GPS or from driving on screen. */
+  function record(fix: Fix): 'weak' | 'moved' | 'other' {
     const r = ride.current
-    if (!r || r.endedAt) return
+    if (!r || r.endedAt) return 'other'
     const [track, result] = addFix(r.track, fix)
-    if (result === 'weak') return setNotice('Weak GPS signal. Your ride continues when it improves.')
-    setNotice('')
+    if (result === 'weak') return 'weak'
     const next = (ride.current = { ...r, track })
     setLive(next)
-    if (result !== 'moved') return
-    map.current?.moveTo(fix.at, track.heading, track.path, r.demo ? DEMO_TICK_MS : 1100)
-    if (!r.demo) keepActive(next)
-    const left = r.destination ? distanceM(fix.at, r.destination.at) : Infinity
-    if (left < ARRIVED_M && track.distance > 0 && !keepRiding.current) finish(true)
+    return result === 'moved' ? 'moved' : 'other'
+  }
+
+  function checkArrival(at: LngLat) {
+    const r = ride.current
+    if (!r?.destination || r.endedAt || keepRiding.current || r.track.distance === 0) return
+    // The road can end a little before the place itself, so reaching either one counts.
+    const ends = [r.destination.at, ...(route.current ? [route.current.at(-1)!] : [])]
+    if (Math.min(...ends.map((e) => distanceM(at, e))) < ARRIVED_M) finish(true)
+  }
+
+  function onGps(fix: Fix) {
+    const result = record(fix)
+    if (result === 'weak') return setNotice('Weak GPS signal. Go near open sky, or tap Drive on screen.')
+    setNotice('')
+    const r = ride.current
+    if (result !== 'moved' || !r) return
+    map.current?.moveTo(fix.at, r.track.heading, r.track.path, 1100)
+    keepActive(r)
+    checkArrival(fix.at)
   }
 
   function follow(r: ActiveRide, path: LngLat[] | null) {
     ride.current = r
+    route.current = path
     keepRiding.current = false
     setLive(r)
     setNotice(r.demo ? '' : 'Finding your GPS position…')
     map.current?.showMe(null)
-    const at = r.track.path.at(-1) ?? path?.[0] ?? me ?? DHAKA
-    map.current?.startRide(r.vehicle, at, path ? pointAlong(path, 1).heading : r.track.heading)
+    map.current?.showRoute(path ?? [])
+    const at = r.track.path.at(-1) ?? from?.at ?? path?.[0] ?? DHAKA
+    const heading = path ? pointAlong(path, 1).heading : r.track.heading
+    map.current?.showStart(r.track.path[0] ?? at)
+    map.current?.startRide(r.vehicle, at, heading)
     setScreen('ride')
-    listen(r, path)
-  }
 
-  function listen(r: ActiveRide, path: LngLat[] | null) {
     stop.current()
     const release = holdScreen()
-    const end = r.demo && path ? playDemo(path, r.startedAt, onFix) : watchGps(onFix, (p) => setNotice(GPS_TEXT[p]))
+    let end: () => void
+    if (r.demo) {
+      const d = new Driver(
+        at, heading, path, r.track.last?.t ?? r.startedAt,
+        (p, h, steering) => map.current?.guide(p, h, steering) ?? null,
+        (s) => {
+          record({ at: s.at, t: s.t, acc: 5, speed: s.speed })
+          setAuto(s.auto)
+          const now = ride.current
+          if (!now || now.endedAt) return
+          map.current?.moveTo(s.at, s.heading, now.track.path, TICK_MS, !s.auto)
+          checkArrival(s.at)
+        },
+        () => finish(true),
+      )
+      driver.current = d
+      setAuto(d.auto)
+      setPace(d.pace)
+      d.start()
+      end = () => {
+        d.stop()
+        driver.current = null
+      }
+    } else end = watchGps(onGps, (p) => setNotice(GPS_TEXT[p]))
     stop.current = () => {
+      stop.current = () => {}
       end()
       release()
     }
@@ -110,34 +176,78 @@ export function App() {
   async function start(demo: boolean) {
     if (busy) return
     setBusy(true)
-    const at = demo ? (destination && me) || DHAKA : (me ?? (await locate()))
-    if (!at) return setBusy(false)
-    const goal = demo ? (destination ?? DEMO_END) : destination
-    const [route, name] = await Promise.all([goal && findRoute(at, goal.at), demo && !(destination && me) ? 'Shahbag' : placeName(at)])
-    const path = route?.path ?? (demo ? (goal === DEMO_END ? DEMO_PATH : [at, goal!.at]) : null)
-    map.current?.showRoute(path ?? [])
-    map.current?.showDestination(goal?.at ?? null)
+    let begin = from
+    let goal = destination
+    if (demo && !(from && destination)) {
+      begin = { name: 'Shahbag', at: DHAKA, live: false }
+      goal = DEMO_END
+    }
+    begin ??= await locate()
+    if (!begin) {
+      pickingRef.current = 'from'
+      return setBusy(false)
+    }
+    if (goal && distanceM(begin.at, goal.at) < ARRIVED_M) {
+      setNotice('Your start and destination are the same place. Choose another destination.')
+      return setBusy(false)
+    }
+    const found = goal && (await findRoute(begin.at, goal.at))
+    // GPS only helps when the rider really is at the start with a phone. Otherwise they drive on screen.
+    const onScreen = demo || !begin.live || !isPhone()
+    const path = found?.path ?? (onScreen && goal ? (goal === DEMO_END ? DEMO_PATH : [begin.at, goal.at]) : null)
+    setFrom(begin)
     setDestination(goal)
-    setRouteLength(route?.distance ?? null)
+    map.current?.showDestination(goal?.at ?? null)
+    setRouteLength(found ? pathLength(found.path) : null)
     setBusy(false)
     const fare = Number(agreed)
     const r: ActiveRide = {
-      id: crypto.randomUUID(), vehicle, from: name ?? 'Start point', destination: goal, agreedFare: fare > 0 ? fare : null,
-      startedAt: Date.now(), endedAt: null, track: newTrack(), demo,
+      id: crypto.randomUUID(), vehicle, from: begin.name, destination: goal, agreedFare: fare > 0 ? fare : null,
+      startedAt: Date.now(), endedAt: null, track: newTrack(), demo: onScreen,
     }
-    if (!demo) keepActive(r)
-    follow(r, demo ? path : null)
+    if (!onScreen) keepActive(r)
+    follow(r, path)
+    if (goal && !found) setNotice('No road route found, so the line to your destination is straight.')
+  }
+
+  /** The rider is not travelling, or GPS is no use here: carry on from this spot by driving on screen. */
+  function driveOnScreen() {
+    const r = ride.current
+    if (!r) return
+    keepActive(null)
+    follow({ ...r, demo: true }, route.current)
+  }
+
+  async function toggleAuto() {
+    const d = driver.current
+    const goal = ride.current?.destination
+    if (!d || !goal) return
+    if (d.auto) return void (d.auto = false)
+    if (d.offRoute() > 15) {
+      const again = await findRoute(d.at, goal.at)
+      if (driver.current !== d) return
+      if (again) {
+        route.current = again.path
+        map.current?.showRoute(again.path)
+      }
+    }
+    if (route.current) d.follow(route.current)
+  }
+
+  function changePace(n: number) {
+    if (driver.current) driver.current.pace = n
+    setPace(n)
   }
 
   function finish(byArrival: boolean) {
     const r = ride.current
     if (!r) return
-    // A demo runs faster than the clock, so its length comes from its own readings.
+    // Driving on screen can run faster than the clock, so its length comes from its own readings.
     const endedAt = r.demo ? (r.track.last?.t ?? r.startedAt) : Date.now()
     const done = (ride.current = { ...r, endedAt })
     setLive(done)
     setArrived(byArrival)
-    if (!byArrival || r.demo) stop.current()
+    stop.current()
     if (!r.demo) keepActive(done)
     map.current?.endRide(done.track.path)
     setNotice('')
@@ -149,7 +259,7 @@ export function App() {
     if (!r) return
     const open = { ...r, endedAt: null }
     keepActive(open)
-    follow(open, null)
+    follow(open, route.current)
     keepRiding.current = true
   }
 
@@ -183,8 +293,11 @@ export function App() {
 
   function home() {
     closeRide()
+    route.current = null
     map.current?.clear()
-    map.current?.showMe(me, true)
+    // A live start point may be out of date after a ride, so look it up again.
+    chooseStart(null)
+    if (from?.live) void locate()
     setDestination(null)
     setAgreed('')
     setNotice('')
@@ -219,9 +332,13 @@ export function App() {
       m = map.current = new RideMap(holder.current!, street.current!, {
         onTap: async (at) => {
           if (screenRef.current !== 'home') return
-          chooseDestination({ name: 'Pinned place', at }, false)
+          const isStart = pickingRef.current === 'from'
+          if (isStart) chooseStart({ name: 'Pinned place', at, live: false }, false)
+          else chooseDestination({ name: 'Pinned place', at }, false)
           const name = await placeName(at)
-          if (name) setDestination((d) => (d?.at === at ? { name: `Near ${name}`, at } : d))
+          if (!name) return
+          if (isStart) setFrom((f) => (f?.at === at ? { ...f, name: `Near ${name}` } : f))
+          else setDestination((d) => (d?.at === at ? { name: `Near ${name}`, at } : d))
         },
         onView: setView,
         onTrouble: setMapBroken,
@@ -254,11 +371,31 @@ export function App() {
     // Runs once: the map lives as long as the page.
   }, [])
 
+  // Arrow keys and WASD steer while driving on screen.
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      const k = KEYS[e.code]
+      if (!k || !driver.current || e.ctrlKey || e.metaKey || e.altKey) return
+      e.preventDefault()
+      driver.current.press(k, e.type === 'keydown')
+    }
+    const release = () => driver.current?.release()
+    addEventListener('keydown', key)
+    addEventListener('keyup', key)
+    addEventListener('blur', release)
+    return () => {
+      removeEventListener('keydown', key)
+      removeEventListener('keyup', key)
+      removeEventListener('blur', release)
+    }
+  }, [])
+
   // Keep the vehicle in the part of the map that the sheet does not cover.
   useEffect(() => {
     const el = sheet.current!
     const fit = () => {
       const wide = innerWidth >= 860
+      el.parentElement!.style.setProperty('--sheet', `${wide ? 0 : el.offsetHeight}px`)
       map.current?.setPadding(wide ? { left: el.offsetWidth + 24, bottom: 0, top: 0, right: 0 } : { left: 0, right: 0, top: 40, bottom: Math.min(el.offsetHeight, innerHeight * 0.62) })
     }
     const ro = new ResizeObserver(fit)
@@ -290,16 +427,18 @@ export function App() {
           <button aria-pressed={view === 'top'} onClick={() => map.current?.setView('top')}>From above</button>
         </div>
       )}
+      {screen === 'ride' && live?.demo && <DrivePad onPress={(k, on) => driver.current?.press(k, on)} />}
       <main ref={sheet} className="sheet">
         {screen === 'home' && (
           <HomePanel
-            pics={pics} vehicle={vehicle} onVehicle={setVehicle} destination={destination} onDestination={chooseDestination}
-            near={() => me ?? map.current?.center() ?? DHAKA} agreed={agreed} onAgreed={setAgreed} busy={busy}
+            pics={pics} vehicle={vehicle} onVehicle={setVehicle} from={from} onFrom={chooseStart} locating={locating}
+            onPick={(w) => (pickingRef.current = w)} destination={destination} onDestination={chooseDestination}
+            near={() => from?.at ?? map.current?.center() ?? DHAKA} agreed={agreed} onAgreed={setAgreed} busy={busy}
             onLocate={locate} onStart={() => start(false)} onDemo={() => start(true)}
             tripCount={trips.length} onHistory={() => setScreen('history')}
           />
         )}
-        {screen === 'ride' && live && <RidePanel ride={live} routeLength={routeLength} onEnd={() => finish(false)} />}
+        {screen === 'ride' && live && <RidePanel ride={live} routeLength={routeLength} auto={auto} pace={pace} onAuto={toggleAuto} onPace={changePace} onScreen={driveOnScreen} onEnd={() => finish(false)} />}
         {screen === 'fare' && live && (
           <FarePanel ride={live} arrived={arrived} onSave={save} onBack={live.demo ? null : backToRide} onDiscard={home} />
         )}

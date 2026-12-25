@@ -1,4 +1,4 @@
-import { pathLength, pointAlong, type LngLat } from './geo'
+import type { LngLat } from './geo'
 import type { Fix } from './tracker'
 
 export type GpsProblem = 'denied' | 'unavailable'
@@ -18,32 +18,14 @@ export function watchGps(onFix: OnFix, onProblem: (p: GpsProblem) => void): () =
 }
 
 export const locateOnce = () =>
-  new Promise<LngLat>((ok, fail) => {
+  new Promise<{ at: LngLat; acc: number }>((ok, fail) => {
     if (!navigator.geolocation) return fail('unavailable' satisfies GpsProblem)
     navigator.geolocation.getCurrentPosition(
-      ({ coords: c }) => ok([c.longitude, c.latitude]),
+      ({ coords: c }) => ok({ at: [c.longitude, c.latitude], acc: c.accuracy }),
       (e) => fail((e.code === e.PERMISSION_DENIED ? 'denied' : 'unavailable') satisfies GpsProblem),
       { enableHighAccuracy: true, maximumAge: 15_000, timeout: 15_000 },
     )
   })
-
-export const DEMO_SPEEDUP = 5
-export const DEMO_TICK_MS = 250
-const DEMO_SPEED_MS = 4.2 // about 15 km/h
-
-/** Plays a ride along a path. Time inside the ride runs DEMO_SPEEDUP times faster than the clock. */
-export function playDemo(path: LngLat[], startedAt: number, onFix: OnFix): () => void {
-  const total = pathLength(path)
-  let step = 0
-  const tick = () => {
-    const rideMs = step++ * DEMO_TICK_MS * DEMO_SPEEDUP
-    const gone = (rideMs / 1000) * DEMO_SPEED_MS
-    onFix({ at: pointAlong(path, gone).at, t: startedAt + rideMs, acc: 5, speed: DEMO_SPEED_MS })
-    if (gone >= total) clearInterval(timer)
-  }
-  const timer = setInterval(tick, DEMO_TICK_MS)
-  return () => clearInterval(timer)
-}
 
 /** Keeps the screen on, because phones stop sending GPS to a web page once the screen locks. */
 export function holdScreen(): () => void {
@@ -67,3 +49,6 @@ export function holdScreen(): () => void {
     void lock?.release()
   }
 }
+
+/** Computers know only roughly where they are, and they do not travel. */
+export const isPhone = () => matchMedia('(pointer: coarse)').matches

@@ -106,6 +106,29 @@ dd { font: 700 23px/1.2 'Baloo Da 2', sans-serif; font-variant-numeric: tabular-
   .notice { left: 428px; right: auto; max-width: 460px; }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+
+.field { display: grid; gap: 6px; }
+.field > .link { justify-self: start; }
+.from > label::before, .to > label::before { content: ''; display: inline-block; width: 11px; height: 11px; margin-right: 8px; border-radius: 50%; background: var(--teal); }
+.to > label::before { background: var(--pink); }
+.live { background: var(--teal); color: #fff; font-weight: 600; border-radius: 10px; min-height: 48px; }
+.chosen span { display: grid; padding: 4px 0; }
+.chosen small, .ends small { color: var(--soft); font-size: 14px; font-weight: 400; }
+.ends small { display: block; }
+.pin.start::before { background: var(--teal); }
+
+.drive { display: flex; flex-wrap: wrap; gap: 8px; }
+.drive > .hint { flex-basis: 100%; }
+.drive button { background: var(--tint); font-weight: 600; padding: 0 14px; border-radius: 10px; }
+.drive > div { display: flex; gap: 4px; margin-left: auto; }
+.drive [aria-pressed='true'] { background: var(--teal); color: #fff; }
+.pad { position: absolute; z-index: 1; left: 12px; right: 12px; bottom: calc(var(--sheet, 0px) + 12px); display: flex; gap: 10px; pointer-events: none; }
+.pad button { pointer-events: auto; display: grid; place-items: center; width: 60px; height: 60px; border-radius: 50%; background: #ffffffe0; color: var(--ink); box-shadow: 0 2px 8px #14282d50; touch-action: none; user-select: none; -webkit-user-select: none; }
+.pad .down { margin-left: auto; }
+.pad .up { background: var(--yellow); }
+.pad button:active { background: var(--teal); color: #fff; }
+@media (min-width: 860px) { .pad { left: 428px; right: 24px; bottom: 24px; } }
+
 /* Netlify's free plan adds a badge at the bottom of the screen. Keep the buttons clear of it. */
 @media (max-width: 859px) {
   body:has(#nl-badge-frame) .sheet { border-bottom: 60px solid #fff; padding-bottom: 2px; max-height: 80%; }

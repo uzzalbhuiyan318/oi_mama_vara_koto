@@ -9,6 +9,9 @@ describe('street geometry', () => {
     const [x, z] = l.fromLngLat([90.41, 23.71])
     expect(x).toBeCloseTo(1019, -1)
     expect(z).toBeCloseTo(-1113, -1)
+    const back = l.toLngLat([x, z])
+    expect(back[0]).toBeCloseTo(90.41, 6)
+    expect(back[1]).toBeCloseTo(23.71, 6)
   })
   it('measures areas and containment', () => {
     const sq: Pt[] = [[0, 0], [10, 0], [10, 10], [0, 10]]

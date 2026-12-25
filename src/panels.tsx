@@ -1,10 +1,12 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
 import { distanceM, formatDistance, formatDuration, taka, type LngLat, type Place, type VehicleType } from './lib/geo'
-import { DEMO_SPEEDUP } from './lib/location'
-import { searchPlaces } from './lib/services'
+import { PACES, type Controls } from './lib/driver'
+import { searchPlaces, searchPlacesBackup } from './lib/services'
+import type { Start } from './App'
 import type { ActiveRide, Trip } from './lib/store'
 
 export const VEHICLE_NAME: Record<VehicleType, string> = { rickshaw: 'Rickshaw', tesla: 'Bangla Tesla' }
+const inText = (name: string) => name.replace(/^(Near|Your) /, (w) => w.toLowerCase())
 type Pics = Record<VehicleType, string> | null
 
 function Fact({ label, value }: { label: string; value: string }) {
@@ -16,7 +18,7 @@ function Fact({ label, value }: { label: string; value: string }) {
   )
 }
 
-function DestinationSearch({ near, onPick }: { near(): LngLat; onPick(p: Place): void }) {
+function PlaceSearch({ id, near, onPick, onFocus }: { id: string; near(): LngLat; onPick(p: Place): void; onFocus(): void }) {
   const [q, setQ] = useState('')
   const [found, setFound] = useState<Place[]>([])
   const [state, setState] = useState<'idle' | 'busy' | 'done' | 'failed'>('idle')
@@ -45,12 +47,35 @@ function DestinationSearch({ near, onPick }: { near(): LngLat; onPick(p: Place):
     }
   }, [q])
 
+  const backup = useRef<AbortController | null>(null)
+  useEffect(() => () => backup.current?.abort(), [q])
+  const searchNow = () => {
+    const text = q.trim()
+    if (text.length < 2) return
+    const ctl = (backup.current = new AbortController())
+    setState('busy')
+    searchPlacesBackup(text, near(), ctl.signal).then(
+      (r) => {
+        setFound(r)
+        setState('done')
+      },
+      () => ctl.signal.aborted || setState('failed'),
+    )
+  }
+  // Enter takes the first result, or searches again if there is none. It must not start the journey.
+  const onEnter = (e: KeyboardEvent) => {
+    if (e.key !== 'Enter') return
+    e.preventDefault()
+    if (found[0]) onPick(found[0])
+    else if (state !== 'busy') searchNow()
+  }
+
   return (
     <div className="search">
-      <input id="destination" type="search" placeholder="Search, or tap the map" autoComplete="off" value={q} onChange={(e) => setQ(e.target.value)} />
+      <input id={id} onFocus={onFocus} type="search" enterKeyHint="search" onKeyDown={onEnter} placeholder="Search, or tap the map" autoComplete="off" value={q} onChange={(e) => setQ(e.target.value)} />
       <div aria-live="polite">
         {state === 'busy' && <p className="hint">Searching…</p>}
-        {state === 'failed' && <p className="hint">Search is not available right now. Tap the map to choose a place.</p>}
+        {state === 'failed' && <p className="hint">Search did not answer. <button type="button" className="link" onClick={searchNow}>Search again</button> or tap the map.</p>}
         {state === 'done' && !found.length && <p className="hint">No place found. Try another spelling, or tap the map.</p>}
       </div>
       {found.length > 0 && (
@@ -71,10 +96,12 @@ function DestinationSearch({ near, onPick }: { near(): LngLat; onPick(p: Place):
 
 export function HomePanel(p: {
   pics: Pics; vehicle: VehicleType; onVehicle(v: VehicleType): void
+  from: Start | null; onFrom(s: Start | null): void; locating: boolean; onPick(which: 'from' | 'to'): void
   destination: Place | null; onDestination(d: Place | null): void; near(): LngLat
   agreed: string; onAgreed(s: string): void; busy: boolean
   onLocate(): void; onStart(): void; onDemo(): void; tripCount: number; onHistory(): void
 }) {
+  const [typing, setTyping] = useState(false)
   return (
     <form onSubmit={(e: FormEvent) => (e.preventDefault(), p.onStart())}>
       <header className="title">
@@ -91,18 +118,31 @@ export function HomePanel(p: {
           </label>
         ))}
       </fieldset>
-      <div className="field">
-        <div className="row">
-          <label htmlFor={p.destination ? undefined : 'destination'}>Where to?</label>
-          <button type="button" className="link" onClick={p.onLocate}>Find me</button>
-        </div>
+      <div className="field from">
+        <label htmlFor={!p.from && typing ? 'from' : undefined}>Start point</label>
+        {p.from ? (
+          <p className="chosen">
+            <span><strong>{p.from.name}</strong>{p.from.live && <small>{p.from.detail ?? 'Live location'}</small>}</span>
+            <button type="button" className="link" onClick={() => (p.onFrom(null), p.onPick('from'), setTyping(true))}>Change</button>
+          </p>
+        ) : (
+          <>
+            <button type="button" className="live" disabled={p.locating} onClick={p.onLocate}>{p.locating ? 'Finding you…' : 'Use my live location'}</button>
+            {typing
+              ? <PlaceSearch id="from" near={p.near} onFocus={() => p.onPick('from')} onPick={(d) => p.onFrom({ ...d, live: false })} />
+              : <button type="button" className="link" onClick={() => (p.onPick('from'), setTyping(true))}>Choose another start point</button>}
+          </>
+        )}
+      </div>
+      <div className="field to">
+        <label htmlFor={p.destination ? undefined : 'destination'}>Destination</label>
         {p.destination ? (
           <p className="chosen">
             <strong>{p.destination.name}</strong>
-            <button type="button" className="link" onClick={() => p.onDestination(null)}>Change</button>
+            <button type="button" className="link" onClick={() => (p.onDestination(null), p.onPick('to'))}>Change</button>
           </p>
         ) : (
-          <DestinationSearch near={p.near} onPick={(d) => p.onDestination(d)} />
+          <PlaceSearch id="destination" near={p.near} onFocus={() => p.onPick('to')} onPick={(d) => p.onDestination(d)} />
         )}
       </div>
       <div className="field agreed">
@@ -115,7 +155,29 @@ export function HomePanel(p: {
   )
 }
 
-export function RidePanel({ ride, routeLength, onEnd }: { ride: ActiveRide; routeLength: number | null; onEnd(): void }) {
+const PAD = [['left', 'Turn left', 'M15 5 8 12l7 7'], ['right', 'Turn right', 'm9 5 7 7-7 7'], ['down', 'Brake', 'm5 9 7 7 7-7'], ['up', 'Go forward', 'm5 15 7-7 7 7']] as const
+
+/** Hold-to-drive buttons. */
+export function DrivePad({ onPress }: { onPress(k: keyof Controls, on: boolean): void }) {
+  return (
+    <div className="pad" role="group" aria-label="Drive">
+      {PAD.map(([k, name, d]) => (
+        <button
+          key={k} className={k} aria-label={name} onContextMenu={(e) => e.preventDefault()}
+          onPointerDown={(e) => (e.currentTarget.setPointerCapture(e.pointerId), onPress(k, true))}
+          onPointerUp={() => onPress(k, false)} onPointerCancel={() => onPress(k, false)}
+        >
+          <svg viewBox="0 0 24 24" width="30" height="30" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"><path d={d} /></svg>
+        </button>
+      ))}
+    </div>
+  )
+}
+
+export function RidePanel({ ride, routeLength, auto, pace, onAuto, onPace, onScreen, onEnd }: {
+  ride: ActiveRide; routeLength: number | null; auto: boolean; pace: number
+  onAuto(): void; onPace(n: number): void; onScreen(): void; onEnd(): void
+}) {
   const [now, setNow] = useState(Date.now())
   useEffect(() => {
     const t = setInterval(() => setNow(Date.now()), 1000)
@@ -128,8 +190,8 @@ export function RidePanel({ ride, routeLength, onEnd }: { ride: ActiveRide; rout
   return (
     <section>
       <header className="title">
-        <h1>{destination ? `To ${destination.name}` : 'On the way'}</h1>
-        <p className="tag">{ride.demo ? `Demo, ${DEMO_SPEEDUP}× speed` : VEHICLE_NAME[ride.vehicle]}</p>
+        <h1>{destination ? `To ${inText(destination.name)}` : 'On the way'}</h1>
+        <p className="tag">{ride.demo ? 'On screen' : 'Live GPS'}</p>
       </header>
       {progress !== null && (
         <div className="progress" role="progressbar" aria-label="Journey" aria-valuenow={Math.round(progress * 100)}>
@@ -143,11 +205,22 @@ export function RidePanel({ ride, routeLength, onEnd }: { ride: ActiveRide; rout
       </dl>
       <p className="hint">
         {[
-          routeLength && `Route is about ${formatDistance(routeLength)}`,
-          ride.agreedFare && `Agreed vara ${taka(ride.agreedFare)}`,
-          !ride.demo && 'Keep this screen open so tracking continues',
-        ].filter(Boolean).join('. ')}
+          `From ${inText(ride.from)}`,
+          routeLength && `route is about ${formatDistance(routeLength)}`,
+          ride.agreedFare && `agreed vara ${taka(ride.agreedFare)}`,
+        ].filter(Boolean).join(', ')}
       </p>
+      {ride.demo ? (
+        <div className="drive">
+          {destination && <button aria-pressed={auto} onClick={onAuto}>{auto ? 'Auto drive on' : 'Auto drive'}</button>}
+          <div role="group" aria-label="Speed">
+            {PACES.map((n) => <button key={n} aria-pressed={pace === n} onClick={() => onPace(n)}>{n}×</button>)}
+          </div>
+          <p className="hint">Hold the arrow buttons or keys to drive yourself.</p>
+        </div>
+      ) : (
+        <p className="hint">The vehicle moves when you move. Keep this screen open. <button className="link" onClick={onScreen}>Drive on screen</button></p>
+      )}
       <button className="main" onClick={onEnd}>End journey</button>
     </section>
   )
@@ -196,14 +269,14 @@ export function SummaryPanel({ trip, pic, onNew, onHistory, onDelete }: { trip: 
     <section>
       <div className={`receipt ${trip.vehicle}`}>
         <div>
-          <p>{VEHICLE_NAME[trip.vehicle]}{trip.demo && ', demo'}</p>
+          <p>{VEHICLE_NAME[trip.vehicle]}{trip.demo && ', on screen'}</p>
           <h1>{taka(trip.fare)}</h1>
         </div>
         {pic && <img src={pic} alt="" />}
       </div>
       <ol className="ends">
-        <li>{trip.from}</li>
-        <li>{trip.to}</li>
+        <li><small>Start</small>{trip.from}</li>
+        <li><small>End</small>{trip.to}</li>
       </ol>
       <dl className="facts">
         <Fact label="Distance" value={formatDistance(trip.distance)} />
@@ -231,7 +304,7 @@ export function HistoryPanel({ trips, pics, onOpen, onBack }: { trips: Trip[]; p
       {real.length > 0 && (
         <p className="hint">
           {real.length} {real.length === 1 ? 'trip' : 'trips'}, {formatDistance(real.reduce((s, t) => s + t.distance, 0))}, {taka(real.reduce((s, t) => s + t.fare, 0))} paid
-          {real.length < trips.length && ' (demo rides not counted)'}
+          {real.length < trips.length && ' (on-screen rides not counted)'}
         </p>
       )}
       {!trips.length && <p className="hint">No trips yet. Finish a journey and it will appear here.</p>}
@@ -242,7 +315,7 @@ export function HistoryPanel({ trips, pics, onOpen, onBack }: { trips: Trip[]; p
               {pics && <img src={pics[t.vehicle]} alt={VEHICLE_NAME[t.vehicle]} />}
               <span>
                 <strong>{t.from} → {t.to}</strong>
-                <small>{when(t.startedAt)}, {formatDistance(t.distance)}{t.demo && ', demo'}</small>
+                <small>{when(t.startedAt)}, {formatDistance(t.distance)}{t.demo && ', on screen'}</small>
               </span>
               <b>{taka(t.fare)}</b>
             </button>

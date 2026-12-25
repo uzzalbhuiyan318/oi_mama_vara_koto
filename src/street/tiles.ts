@@ -36,6 +36,10 @@ export class Local {
     this.tileM = (40075016.686 * Math.cos((origin[1] * Math.PI) / 180)) / N
   }
   fromLngLat = (p: LngLat): Pt => [(worldX(p[0]) - this.x0) * this.tileM, (worldY(p[1]) - this.y0) * this.tileM]
+  toLngLat = (p: Pt): LngLat => {
+    const n = Math.PI * (1 - (2 * (this.y0 + p[1] / this.tileM)) / N)
+    return [((this.x0 + p[0] / this.tileM) / N) * 360 - 180, (Math.atan(Math.sinh(n)) * 180) / Math.PI]
+  }
   fromTile = (tx: number, ty: number, px: number, py: number, extent: number): Pt => [
     (tx + px / extent - this.x0) * this.tileM, (ty + py / extent - this.y0) * this.tileM,
   ]

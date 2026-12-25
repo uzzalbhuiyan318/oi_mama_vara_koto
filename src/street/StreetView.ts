@@ -185,10 +185,35 @@ export class StreetView {
     if (best.name !== this.roadName) this.on.road((this.roadName = best.name))
   }
 
-  frame(where: LngLat, headingDeg: number, dtMs: number, last: LngLat) {
+  /** For steering by hand: stay between the kerbs, and straighten along the road when not turning. */
+  guide(where: LngLat, headingDeg: number, steering: boolean): { at: LngLat; heading: number } | null {
+    let p = this.local.fromLngLat(where)
+    const roads = this.city.roadsNear(p, 40)
+    if (!roads.length) return null
+    let edge = { over: Infinity, at: p, half: 0, d: 0 }
+    for (const r of roads) {
+      const n = nearest(p, r.pts)
+      if (n.d - r.width / 2 < edge.over) edge = { over: n.d - r.width / 2, at: n.at, half: r.width / 2, d: n.d }
+    }
+    // Further out than this means no road is mapped here, so let the rider move freely.
+    if (edge.over > 0.5 && edge.over < 14) {
+      const k = (edge.half + 0.5) / edge.d
+      p = [edge.at[0] + (p[0] - edge.at[0]) * k, edge.at[1] + (p[1] - edge.at[1]) * k]
+    }
+    let heading = headingDeg
+    const lane = steering ? null : snapToRoad(p, headingDeg, roads, 12)
+    if (lane) {
+      const turn = ((lane.heading - heading + 540) % 360) - 180
+      heading += turn * 0.18
+      p = [p[0] + (lane.at[0] - p[0]) * 0.08, p[1] + (lane.at[1] - p[1]) * 0.08]
+    }
+    return { at: this.local.toLngLat(p), heading }
+  }
+
+  frame(where: LngLat, headingDeg: number, dtMs: number, last: LngLat, steered = false) {
     const dt = dtMs / 1000
     const raw = this.local.fromLngLat(where)
-    const snapped = snapToRoad(raw, headingDeg, this.city.roadsNear(raw))
+    const snapped = steered ? null : snapToRoad(raw, headingDeg, this.city.roadsNear(raw))
     const want = snapped?.at ?? raw
     const jump = !this.at || Math.hypot(want[0] - this.at[0], want[1] - this.at[1]) > 60
     const k = jump ? 1 : 1 - Math.exp(-dt / 0.25)

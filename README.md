@@ -11,7 +11,13 @@ npm test         # distance and GPS rules
 npm run build    # output in dist/
 ```
 
-**Try a demo ride** plays a ride from Shahbag without leaving your chair. Phones only share GPS with `https://` pages, so use the published site to test a real ride.
+**Try a demo ride** drives from Shahbag to New Market without leaving your chair. Phones only share GPS with `https://` pages, so use the published site to test a real ride.
+
+## Start, move, arrive
+
+- **Use my live location** makes the rider's position the start point. Any other start can be searched or tapped on the map.
+- On a phone at the start point, the vehicle follows real GPS. On a computer, or with a start chosen by hand, the ride is driven **on screen**: automatically along the route, or with arrow keys, WASD or the round buttons. A GPS ride can switch to on-screen driving at any time.
+- Reaching the destination ends the journey. On-screen rides are labelled and left out of the totals in My trips.
 
 ## The three ride views
 
@@ -32,7 +38,7 @@ No API key, account or card is needed. These are shared community servers with f
 | Job | Service |
 |---|---|
 | Map and buildings | OpenFreeMap (OpenStreetMap data) |
-| Place search | Photon by Komoot |
+| Place search | Photon by Komoot, then OpenStreetMap Nominatim |
 | Route line | FOSSGIS OSRM, then the OSRM demo server |
 
 All the addresses are in `src/lib/services.ts`. If search or routing is down, you can still tap the map and record a ride.
@@ -50,6 +56,7 @@ Trips stay in the browser on your phone. Clearing browser data deletes them. Sea
 
 - `src/App.tsx`: journey flow. `src/panels.tsx`: the screens.
 - `src/lib/tracker.ts`: turns noisy GPS into distance and speed.
+- `src/lib/driver.ts`: on-screen driving.
 - `src/map/RideMap.ts`: map and follow camera. `src/map/vehicles.ts`: 3D models.
 - `src/street/`: the Street view. `tiles.ts` reads map data, `city.ts` builds the scene, `StreetView.ts` runs it.
 - `src/lib/store.ts`: saved trips and the ride in progress.
