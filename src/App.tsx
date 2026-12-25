@@ -1,13 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Driver, GpsFollower, type Controls } from './lib/driver'
-import { distanceM, pathLength, pointAlong, type LngLat, type Place, type VehicleType } from './lib/geo'
+import { distanceM, formatDistance, pathLength, pointAlong, type LngLat, type Place, type VehicleType } from './lib/geo'
+import { inDhaka, roughRoad } from './lib/fare'
+import { setLang, tr, type Lang } from './lib/i18n'
 import { holdScreen, isPhone, locateOnce, watchGps, type GpsProblem } from './lib/location'
 import { findRoute, placeName } from './lib/services'
+import { ring } from './lib/sound'
 import { deleteTrip, keepActive, listTrips, loadActive, saveTrip, type ActiveRide, type Trip } from './lib/store'
 import { addFix, newTrack, type Fix } from './lib/tracker'
 import { DHAKA, RideMap, type View } from './map/RideMap'
 import { vehiclePictures } from './map/vehicles'
-import { DrivePad, FarePanel, HistoryPanel, HomePanel, RidePanel, SummaryPanel } from './panels'
+import { BellButton, DrivePad, FarePanel, HistoryPanel, HomePanel, RidePanel, SummaryPanel } from './panels'
 
 const ARRIVED_M = 45
 const ARRIVED_ON_SCREEN_M = 14
@@ -26,6 +29,9 @@ const KEYS: Record<string, keyof Controls> = {
 
 /** Where the journey begins. `live` means it is where the rider really is. */
 export interface Start extends Place { live: boolean }
+/** The way from start to destination, looked up before the ride for the vara guide. `metres` is null while busy. */
+export interface Quote { key: string; metres: number | null; rough: boolean; path: LngLat[] | null; inDhaka: boolean }
+const quoteKey = (a: LngLat, b: LngLat) => `${a}|${b}`
 type Screen = 'home' | 'ride' | 'fare' | 'summary' | 'history'
 
 export function App() {
@@ -60,6 +66,8 @@ export function App() {
   const [mapBroken, setMapBroken] = useState(false)
   const [busy, setBusy] = useState(false)
   const [trips, setTrips] = useState<Trip[]>([])
+  const [quote, setQuote] = useState<Quote | null>(null)
+  const [, setLangState] = useState<Lang>('en')
   const [trip, setTrip] = useState<Trip | null>(null)
 
   const setScreen = (s: Screen) => {
@@ -84,11 +92,11 @@ export function App() {
     setLocating(true)
     try {
       const { at, acc } = await locateOnce()
-      const rough = acc > 100 ? `Accurate to about ${acc < 1000 ? `${Math.round(acc / 10) * 10} m` : `${Math.round(acc / 1000)} km`}` : undefined
+      const rough = acc > 100 ? tr('Accurate to about {d}', { d: formatDistance(Math.round(acc / 10) * 10) }) : undefined
       const start: Start = { name: 'Your live location', detail: rough, at, live: true }
       setNotice('')
       chooseStart(start)
-      void placeName(at).then((name) => name && setFrom((f) => (f?.at === at ? { ...f, name: `Near ${name}` } : f)))
+      void placeName(at).then((name) => name && setFrom((f) => (f?.at === at ? { ...f, name: tr('Near {p}', { p: name }) } : f)))
       return start
     } catch (p) {
       setNotice(GPS_TEXT[p as GpsProblem])
@@ -200,7 +208,8 @@ export function App() {
       setNotice('Your start and destination are the same place. Choose another destination.')
       return setBusy(false)
     }
-    const found = goal && (await findRoute(begin.at, goal.at))
+    const known = goal && quote?.key === quoteKey(begin.at, goal.at) ? quote.path : null
+    const found = known ? { path: known } : goal && (await findRoute(begin.at, goal.at))
     // GPS only helps when the rider really is at the start with a phone. Otherwise they drive on screen.
     const onScreen = demo || !begin.live || !isPhone()
     const path = found?.path ?? (onScreen && goal ? (goal === DEMO_END ? DEMO_PATH : [begin.at, goal.at]) : null)
@@ -278,8 +287,12 @@ export function App() {
     const end = r.track.last?.at
     const reached = r.destination && (!end || distanceM(end, r.destination.at) < 200)
     const to = reached ? r.destination!.name : ((end && (await placeName(end))) ?? 'End point')
+    // The start was still being named when the ride began.
+    const nameless = r.from === 'Your live location' || r.from === 'Pinned place'
+    const near = nameless && r.track.path[0] ? await placeName(r.track.path[0]) : null
+    const begin = near ? tr('Near {p}', { p: near }) : r.from
     const done: Trip = {
-      id: r.id, vehicle: r.vehicle, from: r.from, to, startedAt: r.startedAt,
+      id: r.id, vehicle: r.vehicle, from: begin, to, startedAt: r.startedAt,
       durationMs: r.endedAt - r.startedAt, distance: r.track.distance, fare, path: r.track.path, demo: r.demo,
     }
     try {
@@ -302,6 +315,8 @@ export function App() {
 
   function home() {
     closeRide()
+    screenRef.current = 'home'
+    setQuote(null)
     route.current = null
     map.current?.clear()
     // A live start point may be out of date after a ride, so look it up again.
@@ -346,8 +361,8 @@ export function App() {
           else chooseDestination({ name: 'Pinned place', at }, false)
           const name = await placeName(at)
           if (!name) return
-          if (isStart) setFrom((f) => (f?.at === at ? { ...f, name: `Near ${name}` } : f))
-          else setDestination((d) => (d?.at === at ? { name: `Near ${name}`, at } : d))
+          if (isStart) setFrom((f) => (f?.at === at ? { ...f, name: tr('Near {p}', { p: name }) } : f))
+          else setDestination((d) => (d?.at === at ? { name: tr('Near {p}', { p: name }), at } : d))
         },
         onView: setView,
         onTrouble: setMapBroken,
@@ -380,9 +395,32 @@ export function App() {
     // Runs once: the map lives as long as the page.
   }, [])
 
+  // As soon as both ends are known, find the way: it gives the vara guide and shows the route on the map.
+  const [a, b] = [from?.at, destination?.at]
+  useEffect(() => {
+    if (screenRef.current !== 'home') return
+    map.current?.showRoute([])
+    if (!a || !b || distanceM(a, b) < ARRIVED_M) return setQuote(null)
+    const key = quoteKey(a, b)
+    const base = { key, inDhaka: inDhaka(a) && inDhaka(b) }
+    setQuote({ ...base, metres: null, rough: false, path: null })
+    let gone = false
+    void findRoute(a, b).then((r) => {
+      if (gone) return
+      setQuote({ ...base, metres: r ? pathLength(r.path) : roughRoad(a, b), rough: !r, path: r?.path ?? null })
+      if (!r || screenRef.current !== 'home') return
+      map.current?.showRoute(r.path)
+      map.current?.fit(r.path)
+    })
+    return () => void (gone = true)
+  }, [a, b])
+
+  const bell = () => ring(ride.current?.vehicle ?? 'rickshaw')
+
   // Arrow keys and WASD steer while driving on screen.
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
+      if (e.code === 'KeyB' && e.type === 'keydown' && !e.repeat && screenRef.current === 'ride') bell()
       const k = KEYS[e.code]
       if (!k || !driver.current || e.ctrlKey || e.metaKey || e.altKey) return
       e.preventDefault()
@@ -416,11 +454,11 @@ export function App() {
     }
   }, [])
 
-  const alert = notice || (mapBroken ? 'The map could not load. Check your internet connection. Ride tracking still works.' : '')
+  const alert = tr(notice) || (mapBroken ? tr('The map could not load. Check your internet connection. Ride tracking still works.') : '')
 
   return (
     <div className={`app on-${screen}`}>
-      <div ref={holder} className="map" aria-label="Map" />
+      <div ref={holder} className="map" aria-label={tr('Map')} />
       <div ref={street} className="street" hidden />
       {alert && <p className="notice" role="status">{alert}</p>}
       {screen === 'ride' && view === 'street' && (
@@ -430,13 +468,15 @@ export function App() {
         </>
       )}
       {screen === 'ride' && (
-        <div className="views" role="group" aria-label="Map view">
-          <button aria-pressed={view === 'street'} onClick={() => map.current?.setView('street')}>Street</button>
-          <button aria-pressed={view === 'ride'} onClick={() => map.current?.setView('ride')}>3D map</button>
-          <button aria-pressed={view === 'top'} onClick={() => map.current?.setView('top')}>From above</button>
+        <div className="views" role="group" aria-label={tr('Map view')}>
+          <button aria-pressed={view === 'street'} onClick={() => map.current?.setView('street')}>{tr('Street')}</button>
+          <button aria-pressed={view === 'ride'} onClick={() => map.current?.setView('ride')}>{tr('3D map')}</button>
+          <button aria-pressed={view === 'top'} onClick={() => map.current?.setView('top')}>{tr('From above')}</button>
         </div>
       )}
-      {screen === 'ride' && live?.demo && <DrivePad onPress={(k, on) => driver.current?.press(k, on)} />}
+      {screen === 'ride' && live && (live.demo
+        ? <DrivePad onPress={(k, on) => driver.current?.press(k, on)} onBell={<BellButton vehicle={live.vehicle} onRing={bell} />} />
+        : <div className="pad"><BellButton vehicle={live.vehicle} onRing={bell} /></div>)}
       <main ref={sheet} className="sheet">
         {screen === 'home' && (
           <HomePanel
@@ -444,7 +484,7 @@ export function App() {
             onPick={(w) => (pickingRef.current = w)} destination={destination} onDestination={chooseDestination}
             near={() => from?.at ?? map.current?.center() ?? DHAKA} agreed={agreed} onAgreed={setAgreed} busy={busy}
             onLocate={locate} onStart={() => start(false)} onDemo={() => start(true)}
-            tripCount={trips.length} onHistory={() => setScreen('history')}
+            trips={trips} quote={quote} onLang={(l) => (setLang(l), setLangState(l))} onHistory={() => setScreen('history')}
           />
         )}
         {screen === 'ride' && live && <RidePanel ride={live} routeLength={routeLength} auto={auto} pace={pace} onAuto={toggleAuto} onPace={changePace} onScreen={driveOnScreen} onEnd={() => finish(false)} />}

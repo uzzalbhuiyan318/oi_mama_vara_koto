@@ -1,0 +1,80 @@
+/* English text is the key, so the code stays readable. A missing Bangla line falls back to English. */
+
+export type Lang = 'en' | 'bn'
+const KEY = 'vara-koto-lang'
+
+const BN: Record<string, string> = {
+  'Rickshaw': 'রিকশা', 'Bangla Tesla': 'বাংলা টেসলা', 'Vehicle': 'গাড়ি',
+  'My trips': 'আমার যাত্রা', 'Start point': 'কোথা থেকে', 'Destination': 'কোথায় যাবেন', 'Change': 'বদলান',
+  'Live location': 'লাইভ লোকেশন', 'Your live location': 'আপনার লাইভ লোকেশন', 'Accurate to about {d}': 'প্রায় {d} এদিক-ওদিক হতে পারে',
+  'Finding you…': 'আপনাকে খুঁজছি…', 'Use my live location': 'আমার লাইভ লোকেশন নিন', 'Choose another start point': 'অন্য জায়গা থেকে শুরু',
+  'Search, or tap the map': 'খুঁজুন, বা ম্যাপে চাপুন', 'Searching…': 'খুঁজছি…', 'Search did not answer.': 'সার্চ সাড়া দেয়নি।', 'Search again': 'আবার খুঁজুন',
+  'or tap the map.': 'বা ম্যাপে চাপুন।', 'No place found. Try another spelling, or tap the map.': 'জায়গা পাওয়া যায়নি। অন্য বানানে লিখুন, বা ম্যাপে চাপুন।',
+  'Agreed vara': 'ঠিক করা ভাড়া', 'optional': 'না দিলেও চলবে', 'Getting ready…': 'তৈরি হচ্ছে…', 'Start journey': 'যাত্রা শুরু', 'Try a demo ride': 'ডেমো দেখুন',
+  'Pinned place': 'ম্যাপে বাছা জায়গা', 'Near {p}': '{p}-এর কাছে',
+  'Turn left': 'বাঁয়ে', 'Turn right': 'ডানে', 'Brake or reverse': 'ব্রেক বা পিছনে', 'Go forward': 'সামনে', 'Drive': 'চালান',
+  'Ring the bell': 'বেল বাজান', 'Sound the horn': 'হর্ন বাজান',
+  'To {p}': '{p} যাচ্ছি', 'On the way': 'পথে আছি', 'On screen': 'স্ক্রিনে', 'Live GPS': 'লাইভ GPS', 'Journey': 'যাত্রা',
+  'Travelled': 'গেছি', 'Time': 'সময়', 'Speed': 'গতি', 'Meter': 'মিটার', 'km/h': 'কিমি/ঘ',
+  'From {p}': 'শুরু: {p}', 'route is about {d}': 'রাস্তা প্রায় {d}', 'agreed vara {t}': 'ঠিক করা ভাড়া {t}',
+  'Auto drive on': 'অটো চলছে', 'Auto drive': 'অটো চালান', 'Drive on screen': 'স্ক্রিনে চালান', 'End journey': 'যাত্রা শেষ',
+  'Hold ▲ to go, ◀ ▶ to steer, ▼ to brake or reverse. Arrow keys work too.': '▲ চেপে ধরলে চলবে, ◀ ▶ ঘোরাবে, ▼ ব্রেক বা পিছনে। কিবোর্ডের তীর চিহ্নেও চলে।',
+  'The vehicle moves when you move. Keep this screen open.': 'আপনি চললে গাড়িও চলবে। স্ক্রিন খোলা রাখুন।',
+  'You have arrived': 'পৌঁছে গেছেন', 'Journey ended': 'যাত্রা শেষ', '{d} in {t}': '{t} সময়ে {d}',
+  'How much vara did you pay?': 'কত টাকা ভাড়া দিলেন?', 'Save vara': 'ভাড়া সেভ করুন', 'Keep riding': 'আরও যাব', 'Delete journey': 'মুছে দিন',
+  'Delete this journey without saving it?': 'সেভ না করে এই যাত্রা মুছে দেবেন?', 'Delete this trip?': 'এই যাত্রা মুছে দেবেন?',
+  'Start': 'শুরু', 'End': 'শেষ', 'Distance': 'দূরত্ব', 'Per km': 'প্রতি কিমি', 'New journey': 'নতুন যাত্রা', 'Delete trip': 'মুছে দিন',
+  '{n} trips': '{n}টি যাত্রা', '1 trip': '১টি যাত্রা', '{t} paid': 'মোট ভাড়া {t}', '(on-screen rides not counted)': '(স্ক্রিনে চালানো যাত্রা ধরা হয়নি)',
+  'No trips yet. Finish a journey and it will appear here.': 'এখনো কোনো যাত্রা নেই। একটা যাত্রা শেষ করলে এখানে দেখাবে।',
+  'End point': 'শেষ জায়গা', 'Map': 'ম্যাপ', 'Map view': 'ম্যাপের ধরন', 'Street': 'রাস্তা', '3D map': '3D ম্যাপ', 'From above': 'উপর থেকে',
+  'Vara koto?': 'ভাড়া কত?', 'Working out the vara…': 'ভাড়া হিসাব করছি…', '{d} by road': 'রাস্তায় {d}', 'about {d}': 'প্রায় {d}',
+  'Government e-rickshaw rate for Dhaka': 'ঢাকায় ই-রিকশার সরকারি ভাড়া', 'Announced 23 December 2026': '২৩ ডিসেম্বর ২০২৬-এ ঘোষিত',
+  'Pedal rickshaws have no fixed rate. Use this to compare.': 'পায়ে চালানো রিকশার নির্ধারিত ভাড়া নেই। তুলনার জন্য দেখুন।',
+  'The government rate covers Dhaka city only.': 'সরকারি এই ভাড়া শুধু ঢাকা শহরের জন্য।',
+  'You paid {t} on similar trips': 'এমন যাত্রায় আপনি দিয়েছেন {t}', 'Show to mama': 'মামাকে দেখান', 'Say it aloud': 'জোরে বলুন', 'Close': 'বন্ধ করুন',
+  'Same as the government rate': 'সরকারি ভাড়ার সমান', '{t} more than the government rate': 'সরকারি ভাড়ার চেয়ে {t} বেশি', '{t} less than the government rate': 'সরকারি ভাড়ার চেয়ে {t} কম',
+  'Government e-rickshaw rate: {t}': 'সরকারি ই-রিকশা ভাড়া: {t}',
+  'Share': 'শেয়ার করুন', 'Making the picture…': 'ছবি বানাচ্ছি…', 'The picture was saved to your downloads.': 'ছবিটি ডাউনলোডে সেভ হয়েছে।', 'The picture could not be made on this device.': 'এই ডিভাইসে ছবি বানানো যায়নি।',
+  'Weak GPS signal. Go near open sky, or tap Drive on screen.': 'GPS দুর্বল। খোলা জায়গায় যান, বা স্ক্রিনে চালান চাপুন।', 'Finding your GPS position…': 'আপনার GPS খুঁজছি…',
+  'Your start and destination are the same place. Choose another destination.': 'শুরু আর শেষ একই জায়গা। অন্য জায়গা বাছুন।',
+  'No road route found, so the line to your destination is straight.': 'রাস্তার পথ পাওয়া যায়নি, তাই সোজা দাগ দেখানো হচ্ছে।',
+  'This trip could not be saved. Check that your browser allows storage and is not in private mode.': 'যাত্রাটি সেভ করা যায়নি। ব্রাউজারের প্রাইভেট মোড বন্ধ আছে কি না দেখুন।',
+  'The map could not load. Check your internet connection. Ride tracking still works.': 'ম্যাপ আসেনি। ইন্টারনেট দেখুন। যাত্রার হিসাব চলবে।',
+  'Location is blocked. Allow location for this site in your browser settings, or choose your start point yourself.': 'লোকেশন বন্ধ আছে। ব্রাউজারের সেটিংসে চালু করুন, বা নিজে শুরুর জায়গা বাছুন।',
+  'Your phone could not find its position. Turn on location and move near open sky, or choose your start point yourself.': 'ফোন লোকেশন পায়নি। লোকেশন চালু করে খোলা জায়গায় যান, বা নিজে শুরুর জায়গা বাছুন।',
+}
+
+function saved(): Lang {
+  try {
+    const s = localStorage.getItem(KEY)
+    if (s === 'en' || s === 'bn') return s
+  } catch {
+    // storage blocked
+  }
+  return globalThis.navigator?.language?.startsWith('bn') ? 'bn' : 'en'
+}
+
+export let lang: Lang = saved()
+export function setLang(l: Lang) {
+  lang = l
+  document.documentElement.lang = l
+  try {
+    localStorage.setItem(KEY, l)
+  } catch {
+    // only lasts until the page closes
+  }
+}
+
+export const bnDigits = (s: string | number) => String(s).replace(/\d/g, (d) => '০১২৩৪৫৬৭৮৯'[Number(d)])
+export const num = (s: string | number) => (lang === 'bn' ? bnDigits(s) : String(s))
+
+/** A saved place name, in the language now in use. */
+export function placeText(name: string): string {
+  const near = /^Near (.+)$/.exec(name)?.[1] ?? /^(.+)-এর কাছে$/.exec(name)?.[1]
+  return near ? tr('Near {p}', { p: near }) : tr(name)
+}
+
+export function tr(text: string, values: Record<string, string | number> = {}): string {
+  const line = lang === 'bn' ? (BN[text] ?? text) : text
+  return line.replace(/\{(\w+)\}/g, (_, k) => num(values[k]))
+}

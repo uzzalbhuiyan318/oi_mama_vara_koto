@@ -19,6 +19,14 @@ npm run build    # output in dist/
 - On a phone at the start point, the vehicle follows real GPS. On a computer, or with a start chosen by hand, the ride is driven **on screen**: automatically along the route, or with arrow keys, WASD or the round buttons. A GPS ride can switch to on-screen driving at any time.
 - Reaching the destination ends the journey. On-screen rides are labelled and left out of the totals in My trips.
 
+## Features people come for
+
+- **Vara koto?** The expected fare before the ride, from the road distance and the government's Dhaka e-rickshaw rate announced on 23 December 2026: ৳20 up to 0.5 km, ৳30 for the first kilometre, ৳15 for each further one (`src/lib/fare.ts`). Part of a kilometre is shown as a range, because the reports do not say how it is charged. Pedal rickshaws have no official rate.
+- **Show to mama:** a large Bangla card with the destination and fare.
+- **Live meter** during the ride, and a comparison with the rate after paying.
+- **Share:** a picture of the trip, made on the device.
+- **বাংলা / English**, and a bell or horn (B key).
+
 ## The three ride views
 
 - **Street**: a low camera behind the vehicle. Roads, road names, buildings, parks, the metro line and place boards come from OpenStreetMap. Shop fronts, trees, poles, footpaths and other traffic are decoration, and the vehicle is drawn on the nearest mapped road. Distance is always measured from the raw GPS path.

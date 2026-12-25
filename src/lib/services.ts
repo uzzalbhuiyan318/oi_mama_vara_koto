@@ -1,3 +1,4 @@
+import { lang } from './i18n'
 /*
  * Free, keyless public services. All are shared community servers with fair-use limits,
  * so requests are kept few. Swap the URLs here to use your own or a paid provider later.
@@ -30,7 +31,7 @@ function toPlace(f: any): Place {
 }
 
 export async function searchPlaces(q: string, near: LngLat, signal: AbortSignal): Promise<Place[]> {
-  const params = new URLSearchParams({ q, limit: '6', lang: 'en', bbox: BANGLADESH, lon: near[0].toFixed(3), lat: near[1].toFixed(3) })
+  const params = new URLSearchParams({ q, limit: '6', lang: lang === 'bn' ? 'default' : 'en', bbox: BANGLADESH, lon: near[0].toFixed(3), lat: near[1].toFixed(3) })
   return (await getJson(`${PHOTON}/api?${params}`, signal, 5000)).features.map(toPlace)
 }
 
@@ -44,20 +45,20 @@ function fromNominatim(r: any): Place {
 export async function searchPlacesBackup(q: string, near: LngLat, signal: AbortSignal): Promise<Place[]> {
   const [x, y] = near
   const params = new URLSearchParams({
-    q, format: 'jsonv2', limit: '6', countrycodes: 'bd', 'accept-language': 'en', viewbox: [x - 0.3, y + 0.3, x + 0.3, y - 0.3].map((n) => n.toFixed(2)).join(),
+    q, format: 'jsonv2', limit: '6', countrycodes: 'bd', 'accept-language': lang, viewbox: [x - 0.3, y + 0.3, x + 0.3, y - 0.3].map((n) => n.toFixed(2)).join(),
   })
   return (await getJson(`${NOMINATIM}/search?${params}`, signal)).map(fromNominatim)
 }
 
 export async function placeName(at: LngLat): Promise<string | null> {
   try {
-    const r = await getJson(`${PHOTON}/reverse?lon=${at[0]}&lat=${at[1]}&lang=en`, undefined, 4000)
+    const r = await getJson(`${PHOTON}/reverse?lon=${at[0]}&lat=${at[1]}&lang=${lang === 'bn' ? 'default' : 'en'}`, undefined, 4000)
     if (r.features[0]) return toPlace(r.features[0]).name
   } catch {
     // ask the backup
   }
   try {
-    const r = await getJson(`${NOMINATIM}/reverse?format=jsonv2&lon=${at[0]}&lat=${at[1]}&accept-language=en&zoom=17`, undefined, 6000)
+    const r = await getJson(`${NOMINATIM}/reverse?format=jsonv2&lon=${at[0]}&lat=${at[1]}&accept-language=${lang}&zoom=17`, undefined, 6000)
     return r.display_name ? fromNominatim(r).name : null
   } catch {
     return null

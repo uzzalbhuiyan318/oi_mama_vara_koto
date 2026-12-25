@@ -44,6 +44,7 @@ h1 { font: 700 26px/1.15 'Baloo Da 2', 'Hind Siliguri', sans-serif; overflow-wra
 .link { flex: none; color: var(--teal); font-weight: 600; padding: 0 4px; }
 .main { width: 100%; min-height: 54px; background: var(--pink); color: #fff; font: 600 19px/1 'Baloo Da 2', sans-serif; border-radius: 12px; }
 .main:active { background: #a9103f; }
+.go { position: sticky; bottom: 0; z-index: 1; box-shadow: 0 10px 0 8px #fff; }
 .quiet { width: 100%; font-weight: 600; color: var(--teal); }
 
 .vehicles { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
@@ -52,7 +53,7 @@ h1 { font: 700 26px/1.15 'Baloo Da 2', 'Hind Siliguri', sans-serif; overflow-wra
 .vehicles label:has(:checked) { box-shadow: inset 0 0 0 3px var(--pink); }
 .vehicles label:has(:focus-visible) { outline: 3px solid var(--teal); outline-offset: 2px; }
 .vehicles input { position: absolute; opacity: 0; }
-.vehicles img { width: 100%; max-width: 160px; aspect-ratio: 4 / 3; object-fit: contain; }
+.vehicles img { width: 100%; max-width: 116px; aspect-ratio: 4 / 3; object-fit: contain; }
 .vehicles span { font: 600 17px/1.2 'Baloo Da 2', sans-serif; }
 
 label, .ask { font-weight: 600; }
@@ -73,6 +74,8 @@ label small { font-weight: 400; color: var(--soft); font-size: 14px; }
 .quick [aria-pressed='true'] { background: var(--teal); color: #fff; }
 
 .facts { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.facts:has(> :nth-child(4)) { grid-template-columns: repeat(4, auto); }
+.facts:has(> :nth-child(4)) dd { font-size: 20px; white-space: nowrap; }
 dt { color: var(--soft); font-size: 14px; }
 dd { font: 700 23px/1.2 'Baloo Da 2', sans-serif; font-variant-numeric: tabular-nums; }
 .progress { height: 8px; border-radius: 4px; background: var(--line); overflow: hidden; }
@@ -117,6 +120,23 @@ dd { font: 700 23px/1.2 'Baloo Da 2', sans-serif; font-variant-numeric: tabular-
 .ends small { display: block; }
 .pin.start::before { background: var(--teal); }
 
+h2 { margin: 0; font: 700 20px/1.15 'Baloo Da 2', 'Hind Siliguri', sans-serif; }
+.lang { flex: none; padding: 0 14px; border-radius: 10px; background: var(--tint); color: var(--teal); font-weight: 600; }
+.sheet .guide { gap: 8px; background: #fff6da; border: 1.5px solid #f0d68c; border-radius: 12px; padding: 10px 14px 12px; }
+.guide small { color: var(--soft); font-size: 14px; }
+.guide a { color: inherit; }
+.price { font: 700 34px/1 'Baloo Da 2', sans-serif; color: var(--pink); white-space: nowrap; }
+.show { background: var(--yellow); border-radius: 10px; font-weight: 600; }
+.verdict { justify-self: start; background: #d8efec; border-radius: 8px; padding: 4px 12px; font-weight: 600; }
+.verdict.over { background: #ffe0e9; color: #8c0f38; }
+.second { width: 100%; min-height: 48px; border-radius: 12px; border: 1.5px solid var(--teal); color: var(--teal); font-weight: 600; }
+dialog { width: min(560px, calc(100vw - 24px)); padding: 0; border: 0; border-radius: 18px; background: var(--yellow); color: var(--ink); }
+dialog::backdrop { background: #14282dcc; }
+.mama { display: grid; gap: 14px; padding: 34px 24px 22px; text-align: center; font: 700 38px/1.25 'Baloo Da 2', 'Hind Siliguri', sans-serif; overflow-wrap: anywhere; }
+.mama strong { font-size: 58px; line-height: 1.1; color: #b01045; }
+.mama .small { font-size: 18px; font-weight: 600; }
+.mama button { flex: 1; min-height: 52px; background: #fff; border-radius: 12px; font: 600 18px/1 'Hind Siliguri', sans-serif; }
+
 .drive { display: flex; flex-wrap: wrap; gap: 8px; }
 .drive > .hint { flex-basis: 100%; }
 .drive button { background: var(--tint); font-weight: 600; padding: 0 14px; border-radius: 10px; }
@@ -125,6 +145,8 @@ dd { font: 700 23px/1.2 'Baloo Da 2', sans-serif; font-variant-numeric: tabular-
 .pad { position: absolute; z-index: 1; left: 12px; right: 12px; bottom: calc(var(--sheet, 0px) + 12px); display: flex; gap: 10px; pointer-events: none; }
 .pad button { pointer-events: auto; display: grid; place-items: center; width: 60px; height: 60px; border-radius: 50%; background: #ffffffe0; color: var(--ink); box-shadow: 0 2px 8px #14282d50; touch-action: none; user-select: none; -webkit-user-select: none; }
 .pad .down { margin-left: auto; }
+.pad .bell { position: absolute; right: 0; bottom: 72px; width: 52px; height: 52px; color: var(--pink); }
+.pad .bell:only-child { bottom: 0; }
 .pad .up { background: var(--yellow); }
 .pad button:active { background: var(--teal); color: #fff; }
 @media (min-width: 860px) { .pad { left: 428px; right: 24px; bottom: 24px; } }

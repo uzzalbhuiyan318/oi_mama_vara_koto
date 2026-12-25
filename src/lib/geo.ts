@@ -1,3 +1,5 @@
+import { lang, num } from './i18n'
+
 export type LngLat = [number, number]
 export type VehicleType = 'rickshaw' | 'tesla'
 export interface Place { name: string; detail?: string; at: LngLat }
@@ -54,14 +56,17 @@ export function alongPath(path: LngLat[], p: LngLat): { along: number; d: number
   return best
 }
 
-export const formatDistance = (m: number) => (m < 1000 ? `${Math.round(m)} m` : `${(m / 1000).toFixed(m < 10000 ? 2 : 1)} km`)
+const unit = (en: string, bn: string) => (lang === 'bn' ? bn : en)
+export const formatDistance = (m: number) =>
+  m < 1000 ? `${num(Math.round(m))} ${unit('m', 'মি')}` : `${num((m / 1000).toFixed(m < 10000 ? 2 : 1))} ${unit('km', 'কিমি')}`
 
 export function formatDuration(ms: number): string {
   const s = Math.max(0, Math.floor(ms / 1000))
   const h = Math.floor(s / 3600)
   const mm = Math.floor((s % 3600) / 60)
   const ss = String(s % 60).padStart(2, '0')
-  return h ? `${h}:${String(mm).padStart(2, '0')}:${ss}` : `${mm}:${ss}`
+  return num(h ? `${h}:${String(mm).padStart(2, '0')}:${ss}` : `${mm}:${ss}`)
 }
 
-export const taka = (n: number) => `৳${n.toLocaleString('en-US', { maximumFractionDigits: 1 })}`
+export const taka = (n: number) => `৳${num(n.toLocaleString('en-US', { maximumFractionDigits: 1 }))}`
+export const takaRange = (r: { low: number; high: number }) => (r.low === r.high ? taka(r.low) : `${taka(r.low)}–${num(r.high)}`)

@@ -1,11 +1,16 @@
-import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
-import { distanceM, formatDistance, formatDuration, taka, type LngLat, type Place, type VehicleType } from './lib/geo'
+import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react'
+import { distanceM, formatDistance, formatDuration, taka, takaRange, type LngLat, type Place, type VehicleType } from './lib/geo'
 import { PACES, type Controls } from './lib/driver'
+import { compareFare, fareRange, inDhaka, meter, ownRange, RATE_SOURCE } from './lib/fare'
+import { bnDigits, lang, num, placeText, tr, type Lang } from './lib/i18n'
+import { shareTrip } from './lib/shareCard'
 import { searchPlaces, searchPlacesBackup } from './lib/services'
-import type { Start } from './App'
+import type { Quote, Start } from './App'
 import type { ActiveRide, Trip } from './lib/store'
 
-export const VEHICLE_NAME: Record<VehicleType, string> = { rickshaw: 'Rickshaw', tesla: 'Bangla Tesla' }
+const VEHICLES: Record<VehicleType, string> = { rickshaw: 'Rickshaw', tesla: 'Bangla Tesla' }
+const vehicleName = (v: VehicleType) => tr(VEHICLES[v])
+const inline = (s: string) => tr(s).toLowerCase()
 const inText = (name: string) => name.replace(/^(Near|Your) /, (w) => w.toLowerCase())
 type Pics = Record<VehicleType, string> | null
 
@@ -72,11 +77,11 @@ function PlaceSearch({ id, near, onPick, onFocus }: { id: string; near(): LngLat
 
   return (
     <div className="search">
-      <input id={id} onFocus={onFocus} type="search" enterKeyHint="search" onKeyDown={onEnter} placeholder="Search, or tap the map" autoComplete="off" value={q} onChange={(e) => setQ(e.target.value)} />
+      <input id={id} onFocus={onFocus} type="search" enterKeyHint="search" onKeyDown={onEnter} placeholder={tr('Search, or tap the map')} autoComplete="off" value={q} onChange={(e) => setQ(e.target.value)} />
       <div aria-live="polite">
-        {state === 'busy' && <p className="hint">Searching…</p>}
-        {state === 'failed' && <p className="hint">Search did not answer. <button type="button" className="link" onClick={searchNow}>Search again</button> or tap the map.</p>}
-        {state === 'done' && !found.length && <p className="hint">No place found. Try another spelling, or tap the map.</p>}
+        {state === 'busy' && <p className="hint">{tr('Searching…')}</p>}
+        {state === 'failed' && <p className="hint">{tr('Search did not answer.')} <button type="button" className="link" onClick={searchNow}>{tr('Search again')}</button> {tr('or tap the map.')}</p>}
+        {state === 'done' && !found.length && <p className="hint">{tr('No place found. Try another spelling, or tap the map.')}</p>}
       </div>
       {found.length > 0 && (
         <ul className="results">
@@ -94,76 +99,146 @@ function PlaceSearch({ id, near, onPick, onFocus }: { id: string; near(): LngLat
   )
 }
 
+/** What to expect before getting in, so nobody has to guess. */
+function VaraGuide({ quote, vehicle, trips, destination }: { quote: Quote; vehicle: VehicleType; trips: Trip[]; destination: Place | null }) {
+  const dialog = useRef<HTMLDialogElement>(null)
+  if (quote.metres === null) return <p className="hint" role="status">{tr('Working out the vara…')}</p>
+  const official = quote.inDhaka ? fareRange(quote.metres) : null
+  const own = ownRange(trips, vehicle, quote.metres)
+  const far = formatDistance(quote.metres)
+  // For the driver, so always in Bangla.
+  const ask = `ওই মামা, ${destination && !/^(Pinned|Near) /.test(destination.name) ? destination.name : 'এই জায়গায়'} যাবেন?`
+  const money = official && `ভাড়া ৳${bnDigits(official.low === official.high ? official.low : `${official.low}–${official.high}`)}`
+  const voice = globalThis.speechSynthesis?.getVoices().find((v) => v.lang.startsWith('bn'))
+  const speak = () => {
+    const u = new SpeechSynthesisUtterance(`${ask} ${official ? `ভাড়া ${official.low === official.high ? official.low : `${official.low} থেকে ${official.high}`} টাকা।` : 'ভাড়া কত?'}`)
+    u.lang = 'bn-BD'
+    u.voice = voice!
+    speechSynthesis.cancel()
+    speechSynthesis.speak(u)
+  }
+  return (
+    <section className="guide" aria-label={tr('Vara koto?')}>
+      <div className="row">
+        <div>
+          <h2>{tr('Vara koto?')}</h2>
+          <small>{quote.rough ? tr('about {d}', { d: far }) : tr('{d} by road', { d: far })}</small>
+        </div>
+        {official && <strong className="price">{takaRange(official)}</strong>}
+      </div>
+      <p className="hint">
+        {official
+          ? <><a href={RATE_SOURCE} target="_blank" rel="noreferrer">{tr('Government e-rickshaw rate for Dhaka')}</a>{lang === 'bn' ? '।' : '.'} {tr(vehicle === 'rickshaw' ? 'Pedal rickshaws have no fixed rate. Use this to compare.' : 'Announced 23 December 2026')}</>
+          : tr('The government rate covers Dhaka city only.')}
+      </p>
+      {own && <p>{tr('You paid {t} on similar trips', { t: takaRange(own) })}</p>}
+      <button type="button" className="show" onClick={() => dialog.current?.showModal()}>{tr('Show to mama')}</button>
+      <dialog ref={dialog} onClick={(e) => e.target === e.currentTarget && e.currentTarget.close()}>
+        <div className="mama">
+          <p lang="bn">{ask}</p>
+          <strong lang="bn">{money ?? 'ভাড়া কত?'}</strong>
+          {official && <p lang="bn" className="small">ঢাকার ই-রিকশার সরকারি ভাড়া অনুযায়ী</p>}
+          <div className="row">
+            {voice && <button type="button" onClick={speak}>{tr('Say it aloud')}</button>}
+            <button type="button" onClick={() => dialog.current?.close()}>{tr('Close')}</button>
+          </div>
+        </div>
+      </dialog>
+    </section>
+  )
+}
+
+/** How the paid fare compares with the government rate, or '' when that means nothing. */
+function verdictOf(fare: number, metres: number, start: LngLat | undefined): { text: string; diff: number } | null {
+  if (!fare || metres < 100 || !start || !inDhaka(start)) return null
+  const diff = compareFare(fare, fareRange(metres))
+  const text = !diff ? tr('Same as the government rate') : tr(diff > 0 ? '{t} more than the government rate' : '{t} less than the government rate', { t: taka(Math.abs(diff)) })
+  return { text, diff }
+}
+
 export function HomePanel(p: {
   pics: Pics; vehicle: VehicleType; onVehicle(v: VehicleType): void
   from: Start | null; onFrom(s: Start | null): void; locating: boolean; onPick(which: 'from' | 'to'): void
   destination: Place | null; onDestination(d: Place | null): void; near(): LngLat
   agreed: string; onAgreed(s: string): void; busy: boolean
-  onLocate(): void; onStart(): void; onDemo(): void; tripCount: number; onHistory(): void
+  onLocate(): void; onStart(): void; onDemo(): void; trips: Trip[]; onHistory(): void; quote: Quote | null; onLang(l: Lang): void
 }) {
   const [typing, setTyping] = useState(false)
   return (
     <form onSubmit={(e: FormEvent) => (e.preventDefault(), p.onStart())}>
       <header className="title">
         <h1 lang="bn">ওই মামা, ভাড়া কত?</h1>
-        {p.tripCount > 0 && <button type="button" className="link" onClick={p.onHistory}>My trips ({p.tripCount})</button>}
+        <button type="button" className="lang" lang={lang === 'bn' ? 'en' : 'bn'} onClick={() => p.onLang(lang === 'bn' ? 'en' : 'bn')}>{lang === 'bn' ? 'English' : 'বাংলা'}</button>
       </header>
       <fieldset className="vehicles">
-        <legend className="sr">Vehicle</legend>
+        <legend className="sr">{tr('Vehicle')}</legend>
         {(['rickshaw', 'tesla'] as const).map((v) => (
           <label key={v} className={v}>
             <input type="radio" name="vehicle" checked={p.vehicle === v} onChange={() => p.onVehicle(v)} />
             {p.pics && <img src={p.pics[v]} alt="" />}
-            <span>{VEHICLE_NAME[v]}</span>
+            <span>{vehicleName(v)}</span>
           </label>
         ))}
       </fieldset>
       <div className="field from">
-        <label htmlFor={!p.from && typing ? 'from' : undefined}>Start point</label>
+        <label htmlFor={!p.from && typing ? 'from' : undefined}>{tr('Start point')}</label>
         {p.from ? (
           <p className="chosen">
-            <span><strong>{p.from.name}</strong>{p.from.live && <small>{p.from.detail ?? 'Live location'}</small>}</span>
-            <button type="button" className="link" onClick={() => (p.onFrom(null), p.onPick('from'), setTyping(true))}>Change</button>
+            <span><strong>{placeText(p.from.name)}</strong>{p.from.live && <small>{p.from.detail ?? tr('Live location')}</small>}</span>
+            <button type="button" className="link" onClick={() => (p.onFrom(null), p.onPick('from'), setTyping(true))}>{tr('Change')}</button>
           </p>
         ) : (
           <>
-            <button type="button" className="live" disabled={p.locating} onClick={p.onLocate}>{p.locating ? 'Finding you…' : 'Use my live location'}</button>
+            <button type="button" className="live" disabled={p.locating} onClick={p.onLocate}>{tr(p.locating ? 'Finding you…' : 'Use my live location')}</button>
             {typing
               ? <PlaceSearch id="from" near={p.near} onFocus={() => p.onPick('from')} onPick={(d) => p.onFrom({ ...d, live: false })} />
-              : <button type="button" className="link" onClick={() => (p.onPick('from'), setTyping(true))}>Choose another start point</button>}
+              : <button type="button" className="link" onClick={() => (p.onPick('from'), setTyping(true))}>{tr('Choose another start point')}</button>}
           </>
         )}
       </div>
       <div className="field to">
-        <label htmlFor={p.destination ? undefined : 'destination'}>Destination</label>
+        <label htmlFor={p.destination ? undefined : 'destination'}>{tr('Destination')}</label>
         {p.destination ? (
           <p className="chosen">
-            <strong>{p.destination.name}</strong>
-            <button type="button" className="link" onClick={() => (p.onDestination(null), p.onPick('to'))}>Change</button>
+            <strong>{placeText(p.destination.name)}</strong>
+            <button type="button" className="link" onClick={() => (p.onDestination(null), p.onPick('to'))}>{tr('Change')}</button>
           </p>
         ) : (
           <PlaceSearch id="destination" near={p.near} onFocus={() => p.onPick('to')} onPick={(d) => p.onDestination(d)} />
         )}
       </div>
+      {p.quote && <VaraGuide quote={p.quote} vehicle={p.vehicle} trips={p.trips} destination={p.destination} />}
       <div className="field agreed">
-        <label htmlFor="agreed">Agreed vara <small>optional</small></label>
+        <label htmlFor="agreed">{tr('Agreed vara')} <small>{tr('optional')}</small></label>
         <span className="money">৳<input id="agreed" inputMode="numeric" maxLength={5} placeholder="0" value={p.agreed} onChange={(e) => p.onAgreed(e.target.value.replace(/\D/g, ''))} /></span>
       </div>
-      <button className="main" disabled={p.busy}>{p.busy ? 'Getting ready…' : 'Start journey'}</button>
-      <button type="button" className="quiet" disabled={p.busy} onClick={p.onDemo}>Try a demo ride</button>
+      <button className="main go" disabled={p.busy}>{tr(p.busy ? 'Getting ready…' : 'Start journey')}</button>
+      <div className="row">
+        <button type="button" className="quiet" disabled={p.busy} onClick={p.onDemo}>{tr('Try a demo ride')}</button>
+        {p.trips.length > 0 && <button type="button" className="quiet" onClick={p.onHistory}>{tr('My trips')} ({num(p.trips.length)})</button>}
+      </div>
     </form>
   )
 }
 
 const PAD = [['left', 'Turn left', 'M15 5 8 12l7 7'], ['right', 'Turn right', 'm9 5 7 7-7 7'], ['down', 'Brake or reverse', 'm5 9 7 7 7-7'], ['up', 'Go forward', 'm5 15 7-7 7 7']] as const
 
-/** Hold-to-drive buttons. */
-export function DrivePad({ onPress }: { onPress(k: keyof Controls, on: boolean): void }) {
+export function BellButton({ vehicle, onRing }: { vehicle: VehicleType; onRing(): void }) {
   return (
-    <div className="pad" role="group" aria-label="Drive">
+    <button className="bell" aria-label={tr(vehicle === 'tesla' ? 'Sound the horn' : 'Ring the bell')} onClick={onRing}>
+      <svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M6 10a6 6 0 0 1 12 0c0 5 2 6 2 7H4c0-1 2-2 2-7M10 20.5a2.2 2.2 0 0 0 4 0" /></svg>
+    </button>
+  )
+}
+
+/** Hold-to-drive buttons. */
+export function DrivePad({ onPress, onBell }: { onPress(k: keyof Controls, on: boolean): void; onBell: ReactNode }) {
+  return (
+    <div className="pad" role="group" aria-label={tr('Drive')}>
+      {onBell}
       {PAD.map(([k, name, d]) => (
         <button
-          key={k} className={k} aria-label={name} onContextMenu={(e) => e.preventDefault()}
+          key={k} className={k} aria-label={tr(name)} onContextMenu={(e) => e.preventDefault()}
           onPointerDown={(e) => (e.currentTarget.setPointerCapture(e.pointerId), onPress(k, true))}
           onPointerUp={() => onPress(k, false)} onPointerCancel={() => onPress(k, false)}
         >
@@ -184,44 +259,46 @@ export function RidePanel({ ride, routeLength, auto, pace, onAuto, onPace, onScr
     return () => clearInterval(t)
   }, [])
   const { track, destination } = ride
+  const metered = !!track.path[0] && inDhaka(track.path[0])
   const elapsed = (ride.demo ? (track.last?.t ?? ride.startedAt) : now) - ride.startedAt
   const straight = destination && track.last ? distanceM(track.last.at, destination.at) : null
   const progress = straight === null ? null : track.distance / (track.distance + straight || 1)
   return (
     <section>
       <header className="title">
-        <h1>{destination ? `To ${inText(destination.name)}` : 'On the way'}</h1>
-        <p className="tag">{ride.demo ? 'On screen' : 'Live GPS'}</p>
+        <h1>{destination ? tr('To {p}', { p: inText(placeText(destination.name)) }) : tr('On the way')}</h1>
+        <p className="tag">{tr(ride.demo ? 'On screen' : 'Live GPS')}</p>
       </header>
       {progress !== null && (
-        <div className="progress" role="progressbar" aria-label="Journey" aria-valuenow={Math.round(progress * 100)}>
+        <div className="progress" role="progressbar" aria-label={tr('Journey')} aria-valuenow={Math.round(progress * 100)}>
           <i style={{ width: `${progress * 100}%` }} />
         </div>
       )}
       <dl className="facts">
-        <Fact label="Travelled" value={formatDistance(track.distance)} />
-        <Fact label="Time" value={formatDuration(elapsed)} />
-        <Fact label="Speed" value={`${Math.round(track.speed * 3.6)} km/h`} />
+        <Fact label={tr('Travelled')} value={formatDistance(track.distance)} />
+        <Fact label={tr('Time')} value={formatDuration(elapsed)} />
+        <Fact label={tr('Speed')} value={`${num(Math.round(track.speed * 3.6))} ${tr('km/h')}`} />
+        {metered && <Fact label={tr('Meter')} value={taka(meter(track.distance))} />}
       </dl>
       <p className="hint">
         {[
-          `From ${inText(ride.from)}`,
-          routeLength && `route is about ${formatDistance(routeLength)}`,
-          ride.agreedFare && `agreed vara ${taka(ride.agreedFare)}`,
+          tr('From {p}', { p: inText(placeText(ride.from)) }),
+          routeLength && tr('route is about {d}', { d: formatDistance(routeLength) }),
+          ride.agreedFare && tr('agreed vara {t}', { t: taka(ride.agreedFare) }),
         ].filter(Boolean).join(', ')}
       </p>
       {ride.demo ? (
         <div className="drive">
-          {destination && <button aria-pressed={auto} onClick={onAuto}>{auto ? 'Auto drive on' : 'Auto drive'}</button>}
-          <div role="group" aria-label="Speed">
-            {PACES.map((n) => <button key={n} aria-pressed={pace === n} onClick={() => onPace(n)}>{n}×</button>)}
+          {destination && <button aria-pressed={auto} onClick={onAuto}>{tr(auto ? 'Auto drive on' : 'Auto drive')}</button>}
+          <div role="group" aria-label={tr('Speed')}>
+            {PACES.map((n) => <button key={n} aria-pressed={pace === n} onClick={() => onPace(n)}>{num(n)}×</button>)}
           </div>
-          <p className="hint">Hold ▲ to go, ◀ ▶ to steer, ▼ to brake or reverse. Arrow keys work too.</p>
+          <p className="hint">{tr('Hold ▲ to go, ◀ ▶ to steer, ▼ to brake or reverse. Arrow keys work too.')}</p>
         </div>
       ) : (
-        <p className="hint">The vehicle moves when you move. Keep this screen open. <button className="link" onClick={onScreen}>Drive on screen</button></p>
+        <p className="hint">{tr('The vehicle moves when you move. Keep this screen open.')} <button className="link" onClick={onScreen}>{tr('Drive on screen')}</button></p>
       )}
-      <button className="main" onClick={onEnd}>End journey</button>
+      <button className="main" onClick={onEnd}>{tr('End journey')}</button>
     </section>
   )
 }
@@ -233,6 +310,8 @@ export function FarePanel({ ride, arrived, onSave, onBack, onDiscard }: {
 }) {
   const [fare, setFare] = useState(ride.agreedFare ? String(ride.agreedFare) : '')
   const [saving, setSaving] = useState(false)
+  const metered = ride.track.distance >= 100 && inDhaka(ride.track.path[0])
+  const verdict = verdictOf(Number(fare), ride.track.distance, ride.track.path[0])
   const submit = async (e: FormEvent) => {
     e.preventDefault()
     if (saving || !Number(fare)) return
@@ -243,51 +322,62 @@ export function FarePanel({ ride, arrived, onSave, onBack, onDiscard }: {
   return (
     <form onSubmit={submit}>
       <header className="title">
-        <h1>{arrived ? 'You have arrived' : 'Journey ended'}</h1>
+        <h1>{tr(arrived ? 'You have arrived' : 'Journey ended')}</h1>
       </header>
-      <p className="hint">{formatDistance(ride.track.distance)} in {formatDuration((ride.endedAt ?? 0) - ride.startedAt)}</p>
-      <label htmlFor="fare" className="ask">How much vara did you pay?</label>
+      <p className="hint">{tr('{d} in {t}', { d: formatDistance(ride.track.distance), t: formatDuration((ride.endedAt ?? 0) - ride.startedAt) })}</p>
+      <label htmlFor="fare" className="ask">{tr('How much vara did you pay?')}</label>
       <span className="money big">৳<input id="fare" inputMode="numeric" maxLength={5} placeholder="0" value={fare} onChange={(e) => setFare(e.target.value.replace(/\D/g, ''))} /></span>
       <div className="quick">
         {QUICK.map((n) => <button type="button" key={n} aria-pressed={fare === String(n)} onClick={() => setFare(String(n))}>{taka(n)}</button>)}
       </div>
-      <button className="main" disabled={saving || !Number(fare)}>Save vara</button>
+      {metered && <p className="hint" role="status">{verdict?.text ?? tr('Government e-rickshaw rate: {t}', { t: takaRange(fareRange(ride.track.distance)) })}</p>}
+      <button className="main" disabled={saving || !Number(fare)}>{tr('Save vara')}</button>
       <div className="row">
-        {onBack && <button type="button" className="quiet" onClick={onBack}>Keep riding</button>}
-        <button type="button" className="quiet" onClick={() => confirm('Delete this journey without saving it?') && onDiscard()}>Delete journey</button>
+        {onBack && <button type="button" className="quiet" onClick={onBack}>{tr('Keep riding')}</button>}
+        <button type="button" className="quiet" onClick={() => confirm(tr('Delete this journey without saving it?')) && onDiscard()}>{tr('Delete journey')}</button>
       </div>
     </form>
   )
 }
 
-const when = (t: number) => new Date(t).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', hour12: true })
+const when = (t: number) => new Date(t).toLocaleString(lang === 'bn' ? 'bn-BD' : 'en-GB', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', hour12: true })
 
 export function SummaryPanel({ trip, pic, onNew, onHistory, onDelete }: { trip: Trip; pic?: string; onNew(): void; onHistory(): void; onDelete(): void }) {
+  const verdict = verdictOf(trip.fare, trip.distance, trip.path[0])
+  const [sharing, setSharing] = useState('')
+  const share = async () => {
+    setSharing('Making the picture…')
+    const done = await shareTrip(trip, pic, verdict?.text ?? '').catch(() => null)
+    setSharing(done === 'shared' ? '' : done ? 'The picture was saved to your downloads.' : 'The picture could not be made on this device.')
+  }
   // Under 100 m a per-kilometre price says nothing useful.
   const perKm = trip.distance >= 100 ? taka(trip.fare / (trip.distance / 1000)) : '–'
   return (
     <section>
       <div className={`receipt ${trip.vehicle}`}>
         <div>
-          <p>{VEHICLE_NAME[trip.vehicle]}{trip.demo && ', on screen'}</p>
+          <p>{vehicleName(trip.vehicle)}{trip.demo && `, ${inline('On screen')}`}</p>
           <h1>{taka(trip.fare)}</h1>
         </div>
         {pic && <img src={pic} alt="" />}
       </div>
       <ol className="ends">
-        <li><small>Start</small>{trip.from}</li>
-        <li><small>End</small>{trip.to}</li>
+        <li><small>{tr('Start')}</small>{placeText(trip.from)}</li>
+        <li><small>{tr('End')}</small>{placeText(trip.to)}</li>
       </ol>
       <dl className="facts">
-        <Fact label="Distance" value={formatDistance(trip.distance)} />
-        <Fact label="Time" value={formatDuration(trip.durationMs)} />
-        <Fact label="Per km" value={perKm} />
+        <Fact label={tr('Distance')} value={formatDistance(trip.distance)} />
+        <Fact label={tr('Time')} value={formatDuration(trip.durationMs)} />
+        <Fact label={tr('Per km')} value={perKm} />
       </dl>
+      {verdict && <p className={`verdict ${verdict.diff > 0 ? 'over' : ''}`}>{verdict.text}</p>}
       <p className="hint">{when(trip.startedAt)}</p>
-      <button className="main" onClick={onNew}>New journey</button>
+      <button className="main" disabled={sharing === 'Making the picture…'} onClick={share}>{tr('Share')}</button>
+      {sharing && <p className="hint" role="status">{tr(sharing)}</p>}
+      <button className="second" onClick={onNew}>{tr('New journey')}</button>
       <div className="row">
-        <button className="quiet" onClick={onHistory}>My trips</button>
-        <button className="quiet" onClick={() => confirm('Delete this trip?') && onDelete()}>Delete trip</button>
+        <button className="quiet" onClick={onHistory}>{tr('My trips')}</button>
+        <button className="quiet" onClick={() => confirm(tr('Delete this trip?')) && onDelete()}>{tr('Delete trip')}</button>
       </div>
     </section>
   )
@@ -298,24 +388,24 @@ export function HistoryPanel({ trips, pics, onOpen, onBack }: { trips: Trip[]; p
   return (
     <section>
       <header className="title">
-        <h1>My trips</h1>
-        <button className="link" onClick={onBack}>New journey</button>
+        <h1>{tr('My trips')}</h1>
+        <button className="link" onClick={onBack}>{tr('New journey')}</button>
       </header>
       {real.length > 0 && (
         <p className="hint">
-          {real.length} {real.length === 1 ? 'trip' : 'trips'}, {formatDistance(real.reduce((s, t) => s + t.distance, 0))}, {taka(real.reduce((s, t) => s + t.fare, 0))} paid
-          {real.length < trips.length && ' (on-screen rides not counted)'}
+          {real.length === 1 ? tr('1 trip') : tr('{n} trips', { n: real.length })}, {formatDistance(real.reduce((s, t) => s + t.distance, 0))}, {tr('{t} paid', { t: taka(real.reduce((s, t) => s + t.fare, 0)) })}
+          {real.length < trips.length && ` ${tr('(on-screen rides not counted)')}`}
         </p>
       )}
-      {!trips.length && <p className="hint">No trips yet. Finish a journey and it will appear here.</p>}
+      {!trips.length && <p className="hint">{tr('No trips yet. Finish a journey and it will appear here.')}</p>}
       <ul className="trips">
         {trips.map((t) => (
           <li key={t.id}>
             <button onClick={() => onOpen(t)}>
-              {pics && <img src={pics[t.vehicle]} alt={VEHICLE_NAME[t.vehicle]} />}
+              {pics && <img src={pics[t.vehicle]} alt={vehicleName(t.vehicle)} />}
               <span>
-                <strong>{t.from} → {t.to}</strong>
-                <small>{when(t.startedAt)}, {formatDistance(t.distance)}{t.demo && ', on screen'}</small>
+                <strong>{placeText(t.from)} → {placeText(t.to)}</strong>
+                <small>{when(t.startedAt)}, {formatDistance(t.distance)}{t.demo && `, ${inline('On screen')}`}</small>
               </span>
               <b>{taka(t.fare)}</b>
             </button>
