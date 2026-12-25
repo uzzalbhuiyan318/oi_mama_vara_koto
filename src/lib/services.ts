@@ -1,4 +1,6 @@
+import { cellOf, checkReport, type Community, type Report } from './community'
 import { lang } from './i18n'
+import type { Trip } from './store'
 /*
  * Free, keyless public services. All are shared community servers with fair-use limits,
  * so requests are kept few. Swap the URLs here to use your own or a paid provider later.
@@ -77,4 +79,30 @@ export async function findRoute(from: LngLat, to: LngLat): Promise<{ path: LngLa
     }
   }
   return null
+}
+
+/** What other riders paid. Null when there is no answer: the rest of the app works without it. */
+export const loadCommunity = async (): Promise<Community | null> => {
+  try {
+    const c = await getJson('/api/fares', undefined, 8000)
+    return c?.areas && c?.bands ? c : null
+  } catch {
+    return null
+  }
+}
+
+/** What would be shared from this trip, or null if it is not a real, complete ride. */
+export function reportOf(t: Trip): Report | null {
+  if (t.demo || t.path.length < 2) return null
+  return checkReport({ vehicle: t.vehicle, metres: t.distance, fare: t.fare, from: cellOf(t.path[0]), to: cellOf(t.path[t.path.length - 1]) })
+}
+
+export async function sendReport(t: Trip): Promise<boolean> {
+  const id = t.id.replace(/-/g, '').slice(0, 12)
+  try {
+    const r = await fetch('/api/fares', { method: 'POST', body: JSON.stringify({ ...reportOf(t), id }), signal: AbortSignal.timeout(10_000) })
+    return r.status === 201
+  } catch {
+    return false
+  }
 }

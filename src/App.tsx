@@ -4,7 +4,8 @@ import { distanceM, formatDistance, pathLength, pointAlong, type LngLat, type Pl
 import { inDhaka, roughRoad } from './lib/fare'
 import { setLang, tr, type Lang } from './lib/i18n'
 import { holdScreen, isPhone, locateOnce, watchGps, type GpsProblem } from './lib/location'
-import { findRoute, placeName } from './lib/services'
+import type { Community } from './lib/community'
+import { findRoute, loadCommunity, placeName, sendReport } from './lib/services'
 import { ring } from './lib/sound'
 import { deleteTrip, keepActive, listTrips, loadActive, saveTrip, type ActiveRide, type Trip } from './lib/store'
 import { addFix, newTrack, type Fix } from './lib/tracker'
@@ -30,7 +31,7 @@ const KEYS: Record<string, keyof Controls> = {
 /** Where the journey begins. `live` means it is where the rider really is. */
 export interface Start extends Place { live: boolean }
 /** The way from start to destination, looked up before the ride for the vara guide. `metres` is null while busy. */
-export interface Quote { key: string; metres: number | null; rough: boolean; path: LngLat[] | null; inDhaka: boolean }
+export interface Quote { key: string; metres: number | null; rough: boolean; path: LngLat[] | null; inDhaka: boolean; from: LngLat; to: LngLat }
 const quoteKey = (a: LngLat, b: LngLat) => `${a}|${b}`
 type Screen = 'home' | 'ride' | 'fare' | 'summary' | 'history'
 
@@ -66,6 +67,7 @@ export function App() {
   const [mapBroken, setMapBroken] = useState(false)
   const [busy, setBusy] = useState(false)
   const [trips, setTrips] = useState<Trip[]>([])
+  const [community, setCommunity] = useState<Community | null>(null)
   const [quote, setQuote] = useState<Quote | null>(null)
   const [, setLangState] = useState<Lang>('en')
   const [trip, setTrip] = useState<Trip | null>(null)
@@ -337,6 +339,15 @@ export function App() {
     setScreen('summary')
   }
 
+  async function tellOthers(t: Trip): Promise<boolean> {
+    if (!(await sendReport(t))) return false
+    const told = { ...t, shared: true }
+    await saveTrip(told).catch(() => {})
+    setTrip((now) => (now?.id === t.id ? told : now))
+    setTrips(await listTrips().catch(() => []))
+    return true
+  }
+
   async function removeTrip(t: Trip) {
     await deleteTrip(t.id)
     setTrips(await listTrips())
@@ -372,6 +383,7 @@ export function App() {
       setMapBroken(true)
     }
     listTrips().then(setTrips, () => {})
+    void loadCommunity().then(setCommunity)
     const left = loadActive()
     if (left) {
       setDestination(left.destination)
@@ -402,7 +414,7 @@ export function App() {
     map.current?.showRoute([])
     if (!a || !b || distanceM(a, b) < ARRIVED_M) return setQuote(null)
     const key = quoteKey(a, b)
-    const base = { key, inDhaka: inDhaka(a) && inDhaka(b) }
+    const base = { key, from: a, to: b, inDhaka: inDhaka(a) && inDhaka(b) }
     setQuote({ ...base, metres: null, rough: false, path: null })
     let gone = false
     void findRoute(a, b).then((r) => {
@@ -484,7 +496,7 @@ export function App() {
             onPick={(w) => (pickingRef.current = w)} destination={destination} onDestination={chooseDestination}
             near={() => from?.at ?? map.current?.center() ?? DHAKA} agreed={agreed} onAgreed={setAgreed} busy={busy}
             onLocate={locate} onStart={() => start(false)} onDemo={() => start(true)}
-            trips={trips} quote={quote} onLang={(l) => (setLang(l), setLangState(l))} onHistory={() => setScreen('history')}
+            trips={trips} quote={quote} community={community} onLang={(l) => (setLang(l), setLangState(l))} onHistory={() => setScreen('history')}
           />
         )}
         {screen === 'ride' && live && <RidePanel ride={live} routeLength={routeLength} auto={auto} pace={pace} onAuto={toggleAuto} onPace={changePace} onScreen={driveOnScreen} onEnd={() => finish(false)} />}
@@ -492,7 +504,7 @@ export function App() {
           <FarePanel ride={live} arrived={arrived} onSave={save} onBack={live.demo ? null : backToRide} onDiscard={home} />
         )}
         {screen === 'summary' && trip && (
-          <SummaryPanel trip={trip} pic={pics?.[trip.vehicle]} onNew={home} onHistory={() => setScreen('history')} onDelete={() => removeTrip(trip)} />
+          <SummaryPanel key={trip.id} onTell={() => tellOthers(trip)} trip={trip} pic={pics?.[trip.vehicle]} onNew={home} onHistory={() => setScreen('history')} onDelete={() => removeTrip(trip)} />
         )}
         {screen === 'history' && <HistoryPanel trips={trips} pics={pics} onOpen={openTrip} onBack={home} />}
       </main>

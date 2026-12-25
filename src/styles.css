@@ -124,6 +124,7 @@ h2 { margin: 0; font: 700 20px/1.15 'Baloo Da 2', 'Hind Siliguri', sans-serif; }
 .lang { flex: none; padding: 0 14px; border-radius: 10px; background: var(--tint); color: var(--teal); font-weight: 600; }
 .sheet .guide { gap: 8px; background: #fff6da; border: 1.5px solid #f0d68c; border-radius: 12px; padding: 10px 14px 12px; }
 .guide small { color: var(--soft); font-size: 14px; }
+.others { display: grid; }
 .guide a { color: inherit; }
 .price { font: 700 34px/1 'Baloo Da 2', sans-serif; color: var(--pink); white-space: nowrap; }
 .show { background: var(--yellow); border-radius: 10px; font-weight: 600; }

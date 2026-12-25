@@ -12,6 +12,8 @@ export interface Trip {
   fare: number
   path: LngLat[]
   demo: boolean
+  /** The rider told others what they paid. */
+  shared?: boolean
 }
 
 export interface ActiveRide {

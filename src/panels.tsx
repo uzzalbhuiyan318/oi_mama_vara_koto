@@ -3,8 +3,9 @@ import { distanceM, formatDistance, formatDuration, taka, takaRange, type LngLat
 import { PACES, type Controls } from './lib/driver'
 import { compareFare, fareRange, inDhaka, meter, ownRange, RATE_SOURCE } from './lib/fare'
 import { bnDigits, lang, num, placeText, tr, type Lang } from './lib/i18n'
+import { paidFor, type Community } from './lib/community'
 import { shareTrip } from './lib/shareCard'
-import { searchPlaces, searchPlacesBackup } from './lib/services'
+import { reportOf, searchPlaces, searchPlacesBackup } from './lib/services'
 import type { Quote, Start } from './App'
 import type { ActiveRide, Trip } from './lib/store'
 
@@ -27,6 +28,8 @@ function PlaceSearch({ id, near, onPick, onFocus }: { id: string; near(): LngLat
   const [q, setQ] = useState('')
   const [found, setFound] = useState<Place[]>([])
   const [state, setState] = useState<'idle' | 'busy' | 'done' | 'failed'>('idle')
+  const first = useRef<AbortController | null>(null)
+  const asking = useRef(false)
   const nearRef = useRef(near)
   nearRef.current = near
 
@@ -35,7 +38,7 @@ function PlaceSearch({ id, near, onPick, onFocus }: { id: string; near(): LngLat
     setFound([])
     if (text.length < 3) return setState('idle')
     setState('busy')
-    const ctl = new AbortController()
+    const ctl = (first.current = new AbortController())
     // Waits for a pause in typing, to be gentle on the free search server.
     const timer = setTimeout(() => {
       searchPlaces(text, nearRef.current(), ctl.signal).then(
@@ -56,7 +59,9 @@ function PlaceSearch({ id, near, onPick, onFocus }: { id: string; near(): LngLat
   useEffect(() => () => backup.current?.abort(), [q])
   const searchNow = () => {
     const text = q.trim()
-    if (text.length < 2) return
+    if (text.length < 2 || asking.current) return
+    asking.current = true
+    first.current?.abort()
     const ctl = (backup.current = new AbortController())
     setState('busy')
     searchPlacesBackup(text, near(), ctl.signal).then(
@@ -65,14 +70,14 @@ function PlaceSearch({ id, near, onPick, onFocus }: { id: string; near(): LngLat
         setState('done')
       },
       () => ctl.signal.aborted || setState('failed'),
-    )
+    ).finally(() => (asking.current = false))
   }
-  // Enter takes the first result, or searches again if there is none. It must not start the journey.
+  // Enter takes the first result, or asks the second search server at once if there is none. It must not start the journey.
   const onEnter = (e: KeyboardEvent) => {
     if (e.key !== 'Enter') return
     e.preventDefault()
     if (found[0]) onPick(found[0])
-    else if (state !== 'busy') searchNow()
+    else searchNow()
   }
 
   return (
@@ -100,10 +105,11 @@ function PlaceSearch({ id, near, onPick, onFocus }: { id: string; near(): LngLat
 }
 
 /** What to expect before getting in, so nobody has to guess. */
-function VaraGuide({ quote, vehicle, trips, destination }: { quote: Quote; vehicle: VehicleType; trips: Trip[]; destination: Place | null }) {
+function VaraGuide({ quote, vehicle, trips, destination, community }: { community: Community | null; quote: Quote; vehicle: VehicleType; trips: Trip[]; destination: Place | null }) {
   const dialog = useRef<HTMLDialogElement>(null)
   if (quote.metres === null) return <p className="hint" role="status">{tr('Working out the vara…')}</p>
   const official = quote.inDhaka ? fareRange(quote.metres) : null
+  const others = community && paidFor(community, vehicle, quote.from, quote.to, quote.metres)
   const own = ownRange(trips, vehicle, quote.metres)
   const far = formatDistance(quote.metres)
   // For the driver, so always in Bangla.
@@ -131,6 +137,13 @@ function VaraGuide({ quote, vehicle, trips, destination }: { quote: Quote; vehic
           ? <><a href={RATE_SOURCE} target="_blank" rel="noreferrer">{tr('Government e-rickshaw rate for Dhaka')}</a>{lang === 'bn' ? '।' : '.'} {tr(vehicle === 'rickshaw' ? 'Pedal rickshaws have no fixed rate. Use this to compare.' : 'Announced 23 December 2026')}</>
           : tr('The government rate covers Dhaka city only.')}
       </p>
+      {others && (
+        <p className="others">
+          <strong>{tr(others.same === 'areas' ? 'People paid {t} between these areas' : 'People paid {t} for this distance', { t: takaRange(others.paid) })}</strong>
+          <small>{tr('{n} trips shared', { n: others.paid.count })}</small>
+        </p>
+      )}
+      {community && !others && <p className="hint">{tr('No shared varas here yet. Share yours after the ride.')}</p>}
       {own && <p>{tr('You paid {t} on similar trips', { t: takaRange(own) })}</p>}
       <button type="button" className="show" onClick={() => dialog.current?.showModal()}>{tr('Show to mama')}</button>
       <dialog ref={dialog} onClick={(e) => e.target === e.currentTarget && e.currentTarget.close()}>
@@ -161,7 +174,7 @@ export function HomePanel(p: {
   from: Start | null; onFrom(s: Start | null): void; locating: boolean; onPick(which: 'from' | 'to'): void
   destination: Place | null; onDestination(d: Place | null): void; near(): LngLat
   agreed: string; onAgreed(s: string): void; busy: boolean
-  onLocate(): void; onStart(): void; onDemo(): void; trips: Trip[]; onHistory(): void; quote: Quote | null; onLang(l: Lang): void
+  onLocate(): void; onStart(): void; onDemo(): void; trips: Trip[]; onHistory(): void; quote: Quote | null; community: Community | null; onLang(l: Lang): void
 }) {
   const [typing, setTyping] = useState(false)
   return (
@@ -207,7 +220,7 @@ export function HomePanel(p: {
           <PlaceSearch id="destination" near={p.near} onFocus={() => p.onPick('to')} onPick={(d) => p.onDestination(d)} />
         )}
       </div>
-      {p.quote && <VaraGuide quote={p.quote} vehicle={p.vehicle} trips={p.trips} destination={p.destination} />}
+      {p.quote && <VaraGuide quote={p.quote} vehicle={p.vehicle} community={p.community} trips={p.trips} destination={p.destination} />}
       <div className="field agreed">
         <label htmlFor="agreed">{tr('Agreed vara')} <small>{tr('optional')}</small></label>
         <span className="money">৳<input id="agreed" inputMode="numeric" maxLength={5} placeholder="0" value={p.agreed} onChange={(e) => p.onAgreed(e.target.value.replace(/\D/g, ''))} /></span>
@@ -342,7 +355,26 @@ export function FarePanel({ ride, arrived, onSave, onBack, onDiscard }: {
 
 const when = (t: number) => new Date(t).toLocaleString(lang === 'bn' ? 'bn-BD' : 'en-GB', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', hour12: true })
 
-export function SummaryPanel({ trip, pic, onNew, onHistory, onDelete }: { trip: Trip; pic?: string; onNew(): void; onHistory(): void; onDelete(): void }) {
+/** Sharing a fare is always the rider's own choice, one trip at a time. */
+function TellOthers({ trip, onTell }: { trip: Trip; onTell(): Promise<boolean> }) {
+  const [state, setState] = useState<'ask' | 'busy' | 'failed'>('ask')
+  if (!reportOf(trip)) return null
+  if (trip.shared) return <p className="verdict" role="status">{tr('Thank you! Your vara will help other riders.')}</p>
+  const tell = async () => {
+    setState('busy')
+    if (!(await onTell())) setState('failed')
+  }
+  return (
+    <section className="guide">
+      <h2>{tr('Help the next rider')}</h2>
+      <p className="hint">{tr('Tell others you paid {t}. Only the area, distance, vehicle and month are sent, never your name or exact place.', { t: taka(trip.fare) })}</p>
+      <button className="show" disabled={state === 'busy'} onClick={tell}>{tr(state === 'busy' ? 'Sending…' : 'Tell others')}</button>
+      {state === 'failed' && <p role="status">{tr('It was not sent. Check your internet and try again.')}</p>}
+    </section>
+  )
+}
+
+export function SummaryPanel({ trip, pic, onNew, onHistory, onDelete, onTell }: { onTell(): Promise<boolean>; trip: Trip; pic?: string; onNew(): void; onHistory(): void; onDelete(): void }) {
   const verdict = verdictOf(trip.fare, trip.distance, trip.path[0])
   const [sharing, setSharing] = useState('')
   const share = async () => {
@@ -372,6 +404,7 @@ export function SummaryPanel({ trip, pic, onNew, onHistory, onDelete }: { trip: 
       </dl>
       {verdict && <p className={`verdict ${verdict.diff > 0 ? 'over' : ''}`}>{verdict.text}</p>}
       <p className="hint">{when(trip.startedAt)}</p>
+      <TellOthers trip={trip} onTell={onTell} />
       <button className="main" disabled={sharing === 'Making the picture…'} onClick={share}>{tr('Share')}</button>
       {sharing && <p className="hint" role="status">{tr(sharing)}</p>}
       <button className="second" onClick={onNew}>{tr('New journey')}</button>
