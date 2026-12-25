@@ -2,19 +2,20 @@ import { LngLatBounds, Map as MlMap, Marker, setWorkerUrl, type GeoJSONSource, t
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url'
 import 'maplibre-gl/dist/maplibre-gl.css'
 import { distanceM, type LngLat, type VehicleType } from '../lib/geo'
+import { StreetView } from '../street/StreetView'
 import { mapStyle } from './style'
 import { VehicleLayer } from './VehicleLayer'
 
 setWorkerUrl(workerUrl)
 
-export type View = 'ride' | 'top' | 'free'
+export type View = 'street' | 'ride' | 'top' | 'free'
 export const DHAKA: LngLat = [90.3958, 23.7381]
 
 const VIEWS = { ride: { pitch: 64, zoom: 18.1 }, top: { pitch: 0, zoom: 17.2 } }
 const turn = (from: number, to: number) => ((to - from + 540) % 360) - 180
 const line = (path: LngLat[]) => ({ type: 'Feature' as const, properties: {}, geometry: { type: 'LineString' as const, coordinates: path } })
 
-interface Events { onTap(at: LngLat): void; onView(v: View): void; onTrouble(broken: boolean): void }
+interface Events { onTap(at: LngLat): void; onView(v: View): void; onTrouble(broken: boolean): void; onRoad(name: string): void }
 
 /** Everything the app asks of the map. React only ever talks to this class. */
 export class RideMap {
@@ -24,6 +25,10 @@ export class RideMap {
   private me = new Marker({ element: pin('me') })
   private ready: Promise<void>
   private view: View = 'free'
+  private street: StreetView | null = null
+  private routePath: LngLat[] = []
+  private goal: LngLat | null = null
+  private pad: PaddingOptions = { top: 0, right: 0, bottom: 0, left: 0 }
   private raf = 0
   private lastFrame = 0
   private from: LngLat = DHAKA
@@ -34,7 +39,7 @@ export class RideMap {
   private aim: () => void = () => {}
   private calm = matchMedia('(prefers-reduced-motion: reduce)').matches
 
-  constructor(el: HTMLElement, private on: Events) {
+  constructor(el: HTMLElement, private streetEl: HTMLElement, private on: Events) {
     this.map = new MlMap({
       container: el, style: mapStyle, center: DHAKA, zoom: 15.6, pitch: 55, bearing: -20, maxPitch: 75,
       attributionControl: { compact: true, customAttribution: 'Search: Photon · Routes: FOSSGIS, OSRM' },
@@ -82,15 +87,51 @@ export class RideMap {
 
   destroy() {
     cancelAnimationFrame(this.raf)
+    this.closeStreet()
     this.map.remove()
   }
 
   center = () => this.map.getCenter().toArray() as LngLat
 
   setPadding(p: PaddingOptions) {
+    this.pad = p
+    this.fitStreet()
     this.map.setPadding(p)
     // Changing the padding cancels a camera move, so finish it with the new space.
     if (!this.raf) this.aim()
+  }
+
+  private fitStreet() {
+    const { left = 0, bottom = 0 } = this.pad
+    // The canvas runs a little under the panel's fringe.
+    this.street?.resize(innerWidth, Math.round(innerHeight - (bottom ? bottom - 14 : 0)), left)
+  }
+
+  private openStreet(vehicle: VehicleType, at: LngLat): boolean {
+    this.closeStreet()
+    const canvas = document.createElement('canvas')
+    this.streetEl.append(canvas)
+    try {
+      this.street = new StreetView(canvas, at, vehicle, {
+        road: this.on.onRoad,
+        trouble: () => this.view === 'street' && this.setView('ride'),
+      })
+    } catch {
+      canvas.remove() // this device cannot open a second 3D scene
+      return false
+    }
+    this.street.setRoute(this.routePath)
+    this.street.setGoal(this.goal)
+    this.fitStreet()
+    return true
+  }
+
+  private closeStreet() {
+    this.street?.destroy()
+    this.street = null
+    this.streetEl.replaceChildren()
+    this.streetEl.hidden = true
+    this.on.onRoad('')
   }
 
   private flyTo(at: LngLat, zoom: number) {
@@ -105,6 +146,8 @@ export class RideMap {
   }
 
   showDestination(at: LngLat | null, fly = false) {
+    this.goal = at
+    this.street?.setGoal(at)
     if (at) this.destination.setLngLat(at).addTo(this.map)
     else this.destination.remove()
     if (at && fly) this.flyTo(at, 16)
@@ -116,6 +159,8 @@ export class RideMap {
   }
 
   showRoute(path: LngLat[]) {
+    this.routePath = path
+    this.street?.setRoute(path)
     void this.setLine('route', path)
   }
 
@@ -130,7 +175,7 @@ export class RideMap {
     this.from = this.to = this.vehicle.at = at
     this.heading = this.vehicle.heading = heading
     void this.ready.then(() => this.vehicle.show(vehicle))
-    this.setView('ride')
+    this.setView(this.openStreet(vehicle, at) ? 'street' : 'ride')
     cancelAnimationFrame(this.raf)
     this.lastFrame = performance.now()
     this.raf = requestAnimationFrame(this.frame)
@@ -147,7 +192,9 @@ export class RideMap {
   }
 
   setView(v: View) {
+    if (v === 'street' && !this.street) v = 'ride'
     this.view = v
+    this.streetEl.hidden = v !== 'street'
     this.on.onView(v)
   }
 
@@ -156,6 +203,7 @@ export class RideMap {
     cancelAnimationFrame(this.raf)
     this.raf = 0
     this.view = 'free'
+    this.closeStreet()
     void this.ready.then(() => this.vehicle.show(null))
     void this.setLine('trail', path.length > 1 ? path : [])
     this.fit(path)
@@ -173,8 +221,14 @@ export class RideMap {
     this.lastFrame = now
     const f = Math.min(1, (now - this.legStart) / this.legMs)
     const at: LngLat = [this.from[0] + (this.to[0] - this.from[0]) * f, this.from[1] + (this.to[1] - this.from[1]) * f]
-    this.vehicle.roll(distanceM(this.vehicle.at, at))
+    const last = this.vehicle.at
     this.vehicle.at = at
+    if (this.view === 'street') {
+      this.vehicle.heading = this.heading
+      this.street?.frame(at, this.heading, dt, last)
+      return
+    }
+    this.vehicle.roll(distanceM(last, at))
     const ease = (ms: number) => (this.calm ? 1 : 1 - Math.exp(-dt / ms))
     this.vehicle.heading += turn(this.vehicle.heading, this.heading) * ease(180)
     if (this.view === 'free') {

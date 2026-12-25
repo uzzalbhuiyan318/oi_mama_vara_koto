@@ -22,6 +22,7 @@ type Screen = 'home' | 'ride' | 'fare' | 'summary' | 'history'
 
 export function App() {
   const holder = useRef<HTMLDivElement>(null)
+  const street = useRef<HTMLDivElement>(null)
   const sheet = useRef<HTMLElement>(null)
   const map = useRef<RideMap | null>(null)
   const ride = useRef<ActiveRide | null>(null)
@@ -35,7 +36,8 @@ export function App() {
   const [destination, setDestination] = useState<Place | null>(null)
   const [me, setMe] = useState<LngLat | null>(null)
   const [agreed, setAgreed] = useState('')
-  const [view, setView] = useState<View>('ride')
+  const [view, setView] = useState<View>('street')
+  const [road, setRoad] = useState('')
   const [live, setLive] = useState<ActiveRide | null>(null)
   const [routeLength, setRouteLength] = useState<number | null>(null)
   const [arrived, setArrived] = useState(false)
@@ -214,7 +216,7 @@ export function App() {
     }
     let m: RideMap
     try {
-      m = map.current = new RideMap(holder.current!, {
+      m = map.current = new RideMap(holder.current!, street.current!, {
         onTap: async (at) => {
           if (screenRef.current !== 'home') return
           chooseDestination({ name: 'Pinned place', at }, false)
@@ -223,6 +225,7 @@ export function App() {
         },
         onView: setView,
         onTrouble: setMapBroken,
+        onRoad: setRoad,
       })
     } catch {
       setMapBroken(true)
@@ -272,10 +275,18 @@ export function App() {
   return (
     <div className={`app on-${screen}`}>
       <div ref={holder} className="map" aria-label="Map" />
+      <div ref={street} className="street" hidden />
       {alert && <p className="notice" role="status">{alert}</p>}
+      {screen === 'ride' && view === 'street' && (
+        <>
+          {road && !alert && <p className="road">{road}</p>}
+          <a className="credit" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">© OpenStreetMap, OpenMapTiles, OpenFreeMap</a>
+        </>
+      )}
       {screen === 'ride' && (
         <div className="views" role="group" aria-label="Map view">
-          <button aria-pressed={view === 'ride'} onClick={() => map.current?.setView('ride')}>{view === 'free' ? 'Back to ride' : '3D ride'}</button>
+          <button aria-pressed={view === 'street'} onClick={() => map.current?.setView('street')}>Street</button>
+          <button aria-pressed={view === 'ride'} onClick={() => map.current?.setView('ride')}>3D map</button>
           <button aria-pressed={view === 'top'} onClick={() => map.current?.setView('top')}>From above</button>
         </div>
       )}

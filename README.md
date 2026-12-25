@@ -1,6 +1,6 @@
 # Oi Mama Vara Koto (ওই মামা, ভাড়া কত?)
 
-A free web app for rickshaw and Bangla Tesla passengers. Choose a vehicle and destination, start the journey, watch yourself move on a 3D map, then save the vara you paid.
+A free web app for rickshaw and Bangla Tesla passengers. Choose a vehicle and destination, start the journey, watch yourself move through a 3D Dhaka street, then save the vara you paid.
 
 ## Run it
 
@@ -12,6 +12,13 @@ npm run build    # output in dist/
 ```
 
 **Try a demo ride** plays a ride from Shahbag without leaving your chair. Phones only share GPS with `https://` pages, so use the published site to test a real ride.
+
+## The three ride views
+
+- **Street**: a low camera behind the vehicle. Roads, road names, buildings, parks, the metro line and place boards come from OpenStreetMap. Shop fronts, trees, poles, footpaths and other traffic are decoration, and the vehicle is drawn on the nearest mapped road. Distance is always measured from the raw GPS path.
+- **3D map**: the tilted map. **From above**: straight down.
+
+Slow phones automatically get a simpler Street picture.
 
 ## Publish it free on GitHub Pages
 
@@ -44,4 +51,5 @@ Trips stay in the browser on your phone. Clearing browser data deletes them. Sea
 - `src/App.tsx`: journey flow. `src/panels.tsx`: the screens.
 - `src/lib/tracker.ts`: turns noisy GPS into distance and speed.
 - `src/map/RideMap.ts`: map and follow camera. `src/map/vehicles.ts`: 3D models.
+- `src/street/`: the Street view. `tiles.ts` reads map data, `city.ts` builds the scene, `StreetView.ts` runs it.
 - `src/lib/store.ts`: saved trips and the ride in progress.

@@ -20,7 +20,12 @@ button:disabled { opacity: 0.55; cursor: default; }
 .sr { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
 
 .app { position: relative; height: 100%; }
-.app > .map { position: absolute; inset: 0; }
+.app > .map { position: absolute; inset: 0; isolation: isolate; }
+.street { position: absolute; inset: 0; overflow: hidden; background: #d3e4e6; }
+.street[hidden] { display: none; }
+.street canvas { display: block; width: 100%; touch-action: none; }
+.road { position: absolute; z-index: 1; top: max(12px, env(safe-area-inset-top)); left: 12px; max-width: calc(100% - 150px); background: #0b6e4f; color: #fff; border: 2px solid #fff; border-radius: 8px; padding: 4px 12px; font: 600 17px/1.25 'Baloo Da 2', 'Hind Siliguri', sans-serif; }
+.credit { position: absolute; z-index: 1; top: 2px; right: 8px; font-size: 10px; color: var(--ink); text-decoration: none; }
 .map .maplibregl-ctrl-bottom-right { inset: 0 0 auto auto; }
 
 /* Sheet: the scalloped edge is the fringe of a rickshaw hood. */
@@ -86,7 +91,7 @@ dd { font: 700 23px/1.2 'Baloo Da 2', sans-serif; font-variant-numeric: tabular-
 .trips b { font: 700 20px/1 'Baloo Da 2', sans-serif; }
 
 .notice { position: absolute; z-index: 2; top: max(12px, env(safe-area-inset-top)); left: 12px; right: 52px; background: var(--ink); color: #fff; padding: 10px 14px; border-radius: 10px; font-size: 15px; }
-.views { position: absolute; z-index: 1; top: 84px; right: 10px; display: grid; border-radius: 12px; overflow: hidden; background: #fff; box-shadow: 0 2px 10px #14282d40; }
+.views { position: absolute; z-index: 1; top: 60px; right: 10px; display: grid; border-radius: 12px; overflow: hidden; background: #fff; box-shadow: 0 2px 10px #14282d40; }
 .views button { padding: 0 14px; font-weight: 600; font-size: 15px; }
 .views [aria-pressed='true'] { background: var(--teal); color: #fff; }
 
@@ -97,6 +102,7 @@ dd { font: 700 23px/1.2 'Baloo Da 2', sans-serif; font-variant-numeric: tabular-
 
 @media (min-width: 860px) {
   .sheet { inset: 24px auto auto 24px; width: 380px; max-height: calc(100% - 48px); border-radius: 0 0 16px 16px; box-shadow: 0 6px 30px #14282d33; }
+  .road { left: 428px; }
   .notice { left: 428px; right: auto; max-width: 460px; }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
