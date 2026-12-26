@@ -14,6 +14,10 @@ export interface Trip {
   demo: boolean
   /** The rider told others what they paid. */
   shared?: boolean
+  accuracy?: number[]
+  /** Lanes on this trip that the map did not have. Missing until they have been looked for. */
+  lanes?: LngLat[][]
+  lanesShared?: boolean
 }
 
 export interface ActiveRide {

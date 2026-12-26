@@ -135,16 +135,21 @@ export class City {
     }
   }
 
+  private cell(k: string) {
+    let c = this.cells.get(k)
+    if (!c) this.cells.set(k, (c = { roads: [], buildings: [], names: '' }))
+    return c
+  }
+
+  addRoads(roads: Road[]) {
+    // A road goes to every cell it passes, and each cell then draws only its own stretch.
+    for (const r of roads) for (const k of new Set([...walk(r.pts, 20, 0)].map((w) => cellKey(...w.at)).concat(cellKey(...r.pts.at(-1)!)))) this.cell(k).roads.push(r)
+  }
+
   addTile(t: StreetTile) {
     this.tiles.set(t.key, t)
-    const get = (k: string) => {
-      let c = this.cells.get(k)
-      if (!c) this.cells.set(k, (c = { roads: [], buildings: [], names: '' }))
-      return c
-    }
-    // A road goes to every cell it passes, and each cell then draws only its own stretch.
-    for (const r of t.roads) for (const k of new Set([...walk(r.pts, 20, 0)].map((w) => cellKey(...w.at)).concat(cellKey(...r.pts.at(-1)!)))) get(k).roads.push(r)
-    for (const b of t.buildings) get(cellKey(...b.ring[0])).buildings.push(b)
+    this.addRoads(t.roads)
+    for (const b of t.buildings) this.cell(cellKey(...b.ring[0])).buildings.push(b)
 
     const [green, water, deck, pillar] = [new Geo(), new Geo(), new Geo(), new Geo()]
     for (const a of t.green) green.flat(a.rings[0], a.rings.slice(1), Y.green)

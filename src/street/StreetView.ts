@@ -103,6 +103,11 @@ export class StreetView {
     this.camera.setViewOffset(w, h, -left / 2, 0, w, h)
   }
 
+  /** Lanes learned from riders, drawn and driven like any other small road. */
+  addLanes(lanes: LngLat[][]) {
+    this.city.addRoads(lanes.map((l) => ({ pts: l.map(this.local.fromLngLat), width: 3.4, kind: 'lane', oneway: 0 })))
+  }
+
   setGoal(at: LngLat | null) {
     this.goal.visible = !!at
     if (at) {

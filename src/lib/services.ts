@@ -1,5 +1,6 @@
 import { cellOf, checkReport, type Community, type Report } from './community'
 import { lang } from './i18n'
+import { decodeLane, encodeLane, type Lane } from './lanes'
 import type { Trip } from './store'
 /*
  * Free, keyless public services. All are shared community servers with fair-use limits,
@@ -98,11 +99,31 @@ export function reportOf(t: Trip): Report | null {
 }
 
 export async function sendReport(t: Trip): Promise<boolean> {
-  const id = t.id.replace(/-/g, '').slice(0, 12)
+  return post('/api/fares', { ...reportOf(t), id: t.id.replace(/-/g, '').slice(0, 12) })
+}
+
+async function post(url: string, body: object): Promise<boolean> {
   try {
-    const r = await fetch('/api/fares', { method: 'POST', body: JSON.stringify({ ...reportOf(t), id }), signal: AbortSignal.timeout(10_000) })
+    const r = await fetch(url, { method: 'POST', body: JSON.stringify(body), signal: AbortSignal.timeout(10_000) })
     return r.status === 201
   } catch {
     return false
   }
 }
+
+/** Lanes that enough riders have found. */
+export async function loadLanes(): Promise<Lane[]> {
+  try {
+    const r = await getJson('/api/roads', undefined, 8000)
+    return (r.lanes as [string, number][]).flatMap(([text, trips]) => {
+      const path = decodeLane(text)
+      return path ? [{ path, trips }] : []
+    })
+  } catch {
+    return []
+  }
+}
+
+/** The number is new, not the trip's, so a lane cannot be matched to a shared fare. */
+export const sendLanes = (lanes: LngLat[][]) =>
+  post('/api/roads', { id: crypto.randomUUID().replace(/-/g, '').slice(0, 12), lanes: lanes.map(encodeLane) })

@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react'
-import { distanceM, formatDistance, formatDuration, taka, takaRange, type LngLat, type Place, type VehicleType } from './lib/geo'
+import { distanceM, formatDistance, formatDuration, pathLength, taka, takaRange, type LngLat, type Place, type VehicleType } from './lib/geo'
 import { PACES, type Controls } from './lib/driver'
 import { compareFare, fareRange, inDhaka, meter, ownRange, RATE_SOURCE } from './lib/fare'
 import { bnDigits, lang, num, placeText, tr, type Lang } from './lib/i18n'
 import { paidFor, type Community } from './lib/community'
+import { MIN_TRIPS } from './lib/lanes'
 import { shareTrip } from './lib/shareCard'
 import { reportOf, searchPlaces, searchPlacesBackup } from './lib/services'
 import type { Quote, Start } from './App'
@@ -137,6 +138,7 @@ function VaraGuide({ quote, vehicle, trips, destination, community }: { communit
           ? <><a href={RATE_SOURCE} target="_blank" rel="noreferrer">{tr('Government e-rickshaw rate for Dhaka')}</a>{lang === 'bn' ? '।' : '.'} {tr(vehicle === 'rickshaw' ? 'Pedal rickshaws have no fixed rate. Use this to compare.' : 'Announced 23 December 2026')}</>
           : tr('The government rate covers Dhaka city only.')}
       </p>
+      {quote.saved > 0 && <p className="others"><strong>{tr('Shortcut found by riders: {d} shorter', { d: formatDistance(quote.saved) })}</strong></p>}
       {others && (
         <p className="others">
           <strong>{tr(others.same === 'areas' ? 'People paid {t} between these areas' : 'People paid {t} for this distance', { t: takaRange(others.paid) })}</strong>
@@ -374,7 +376,25 @@ function TellOthers({ trip, onTell }: { trip: Trip; onTell(): Promise<boolean> }
   )
 }
 
-export function SummaryPanel({ trip, pic, onNew, onHistory, onDelete, onTell }: { onTell(): Promise<boolean>; trip: Trip; pic?: string; onNew(): void; onHistory(): void; onDelete(): void }) {
+function NewLane({ trip, onAdd }: { trip: Trip; onAdd(): Promise<boolean> }) {
+  const [state, setState] = useState<'ask' | 'busy' | 'failed'>('ask')
+  if (!trip.lanes?.length) return null
+  if (trip.lanesShared) return <p className="verdict" role="status">{tr('Thank you! Everyone will see this lane once {n} trips agree.', { n: MIN_TRIPS })}</p>
+  const add = async () => {
+    setState('busy')
+    if (!(await onAdd())) setState('failed')
+  }
+  return (
+    <section className="guide lane" role="status">
+      <h2>{tr('You found a lane that is not on the map!')}</h2>
+      <p className="hint">{tr('It is {d} long and is drawn as a green dashed line. Add it so other riders can use it. Only this lane is sent, not where you started or ended.', { d: formatDistance(trip.lanes.reduce((s, l) => s + pathLength(l), 0)) })}</p>
+      <button className="show" disabled={state === 'busy'} onClick={add}>{tr(state === 'busy' ? 'Sending…' : 'Add to the map')}</button>
+      {state === 'failed' && <p>{tr('It was not sent. Check your internet and try again.')}</p>}
+    </section>
+  )
+}
+
+export function SummaryPanel({ trip, pic, onNew, onHistory, onDelete, onTell, onAddLanes }: { onAddLanes(): Promise<boolean>; onTell(): Promise<boolean>; trip: Trip; pic?: string; onNew(): void; onHistory(): void; onDelete(): void }) {
   const verdict = verdictOf(trip.fare, trip.distance, trip.path[0])
   const [sharing, setSharing] = useState('')
   const share = async () => {
@@ -404,6 +424,7 @@ export function SummaryPanel({ trip, pic, onNew, onHistory, onDelete, onTell }: 
       </dl>
       {verdict && <p className={`verdict ${verdict.diff > 0 ? 'over' : ''}`}>{verdict.text}</p>}
       <p className="hint">{when(trip.startedAt)}</p>
+      <NewLane trip={trip} onAdd={onAddLanes} />
       <TellOthers trip={trip} onTell={onTell} />
       <button className="main" disabled={sharing === 'Making the picture…'} onClick={share}>{tr('Share')}</button>
       {sharing && <p className="hint" role="status">{tr(sharing)}</p>}

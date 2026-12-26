@@ -31,6 +31,7 @@ export class RideMap {
   private view: View = 'free'
   private street: StreetView | null = null
   private routePath: LngLat[] = []
+  private lanes: LngLat[][] = []
   private goal: LngLat | null = null
   private pad: PaddingOptions = { top: 0, right: 0, bottom: 0, left: 0 }
   private raf = 0
@@ -45,6 +46,11 @@ export class RideMap {
     })
     this.ready = new Promise((ok) => {
       this.map.on('style.load', () => {
+        this.map.addSource('lanes', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } })
+        this.map.addLayer({
+          id: 'lanes', type: 'line', source: 'lanes', minzoom: 12, layout: { 'line-join': 'round' },
+          paint: { 'line-color': '#0b8f5a', 'line-width': ['interpolate', ['linear'], ['zoom'], 13, 2, 17, 6], 'line-dasharray': [2, 1] },
+        }, 'buildings')
         for (const [id, color, width] of [['route', '#3c7dd9', 9], ['trail', '#e0245e', 7]] as const) {
           this.map.addSource(id, { type: 'geojson', data: line([]) })
           this.map.addLayer({
@@ -119,6 +125,7 @@ export class RideMap {
       canvas.remove() // this device cannot open a second 3D scene
       return false
     }
+    this.street.addLanes(this.lanes)
     this.street.setRoute(this.routePath)
     this.street.setGoal(this.goal)
     this.fitStreet()
@@ -167,6 +174,13 @@ export class RideMap {
   private async setLine(id: 'route' | 'trail', path: LngLat[]) {
     await this.ready
     void this.map.getSource<GeoJSONSource>(id)?.setData(line(path))
+  }
+
+  /** Lanes that riders found, dashed because they are not on the official map. */
+  async showLanes(lanes: LngLat[][]) {
+    this.lanes = lanes
+    await this.ready
+    void this.map.getSource<GeoJSONSource>('lanes')?.setData({ type: 'FeatureCollection', features: lanes.map(line) })
   }
 
   showRoute(path: LngLat[]) {

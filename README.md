@@ -24,6 +24,7 @@ npm run build    # output in dist/
 - **Vara koto?** The expected fare before the ride, from the road distance and the government's Dhaka e-rickshaw rate announced on 23 December 2026: ৳20 up to 0.5 km, ৳30 for the first kilometre, ৳15 for each further one (`src/lib/fare.ts`). Part of a kilometre is shown as a range, because the reports do not say how it is charged. Pedal rickshaws have no official rate.
 - **Show to mama:** a large Bangla card with the destination and fare.
 - **What people paid:** riders can share a fare with one tap. `netlify/functions/fares.mts` stores only the vehicle, distance, fare, month and the two ~1 km areas in Netlify Blobs, and shows a range once three trips match (`src/lib/community.ts`).
+- **New lanes:** after a GPS ride the app looks for stretches that left the mapped roads and came back to them (`src/lib/findLanes.ts`). The rider can add such a lane with one tap. It appears for everyone, as a dashed line, a street in Street view and a possible shortcut, once three trips agree (`src/lib/lanes.ts`, `netlify/functions/roads.mts`). The start and end of a ride are never used.
 - **Live meter** during the ride, and a comparison with the rate after paying.
 - **Share:** a picture of the trip, made on the device.
 - **বাংলা / English**, and a bell or horn (B key).

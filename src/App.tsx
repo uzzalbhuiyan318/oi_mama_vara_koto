@@ -4,8 +4,10 @@ import { distanceM, formatDistance, pathLength, pointAlong, type LngLat, type Pl
 import { inDhaka, roughRoad } from './lib/fare'
 import { setLang, tr, type Lang } from './lib/i18n'
 import { holdScreen, isPhone, locateOnce, watchGps, type GpsProblem } from './lib/location'
+import { findLanes } from './lib/findLanes'
+import { MIN_LANE_M, takeShortcuts, type Lane } from './lib/lanes'
 import type { Community } from './lib/community'
-import { findRoute, loadCommunity, placeName, sendReport } from './lib/services'
+import { findRoute, loadCommunity, loadLanes, placeName, sendLanes, sendReport } from './lib/services'
 import { ring } from './lib/sound'
 import { deleteTrip, keepActive, listTrips, loadActive, saveTrip, type ActiveRide, type Trip } from './lib/store'
 import { addFix, newTrack, type Fix } from './lib/tracker'
@@ -31,7 +33,7 @@ const KEYS: Record<string, keyof Controls> = {
 /** Where the journey begins. `live` means it is where the rider really is. */
 export interface Start extends Place { live: boolean }
 /** The way from start to destination, looked up before the ride for the vara guide. `metres` is null while busy. */
-export interface Quote { key: string; metres: number | null; rough: boolean; path: LngLat[] | null; inDhaka: boolean; from: LngLat; to: LngLat }
+export interface Quote { key: string; metres: number | null; rough: boolean; path: LngLat[] | null; inDhaka: boolean; from: LngLat; to: LngLat; saved: number }
 const quoteKey = (a: LngLat, b: LngLat) => `${a}|${b}`
 type Screen = 'home' | 'ride' | 'fare' | 'summary' | 'history'
 
@@ -68,6 +70,8 @@ export function App() {
   const [busy, setBusy] = useState(false)
   const [trips, setTrips] = useState<Trip[]>([])
   const [community, setCommunity] = useState<Community | null>(null)
+  const [found, setFound] = useState<Lane[]>([])
+  const lanes = useRef<LngLat[][]>([])
   const [quote, setQuote] = useState<Quote | null>(null)
   const [, setLangState] = useState<Lang>('en')
   const [trip, setTrip] = useState<Trip | null>(null)
@@ -295,7 +299,7 @@ export function App() {
     const begin = near ? tr('Near {p}', { p: near }) : r.from
     const done: Trip = {
       id: r.id, vehicle: r.vehicle, from: begin, to, startedAt: r.startedAt,
-      durationMs: r.endedAt - r.startedAt, distance: r.track.distance, fare, path: r.track.path, demo: r.demo,
+      durationMs: r.endedAt - r.startedAt, distance: r.track.distance, fare, path: r.track.path, accuracy: r.track.accuracy, demo: r.demo,
     }
     try {
       await saveTrip(done)
@@ -306,6 +310,22 @@ export function App() {
     setTrips(await listTrips().catch(() => []))
     setTrip(done)
     setScreen('summary')
+    if (!done.demo) void lookForLanes(done)
+  }
+
+  /** Checks the finished ride for lanes the map does not have. Without internet it is simply left for the next look. */
+  async function lookForLanes(t: Trip) {
+    const list = await findLanes(t.path, t.accuracy ?? []).catch(() => null)
+    if (list) await update(t.id, { lanes: list })
+  }
+
+  async function update(id: string, change: Partial<Trip>) {
+    const old = (await listTrips().catch(() => [])).find((x) => x.id === id)
+    if (!old) return
+    const next = { ...old, ...change }
+    await saveTrip(next).catch(() => {})
+    setTrip((now) => (now?.id === id ? next : now))
+    setTrips(await listTrips().catch(() => []))
   }
 
   function closeRide() {
@@ -337,14 +357,18 @@ export function App() {
     if (t.path.length) map.current?.showDestination(t.path.at(-1)!)
     setTrip(t)
     setScreen('summary')
+    if (!t.demo && !t.lanes && t.accuracy) void lookForLanes(t)
   }
 
   async function tellOthers(t: Trip): Promise<boolean> {
     if (!(await sendReport(t))) return false
-    const told = { ...t, shared: true }
-    await saveTrip(told).catch(() => {})
-    setTrip((now) => (now?.id === t.id ? told : now))
-    setTrips(await listTrips().catch(() => []))
+    await update(t.id, { shared: true })
+    return true
+  }
+
+  async function addLanes(t: Trip): Promise<boolean> {
+    if (!t.lanes?.length || !(await sendLanes(t.lanes))) return false
+    await update(t.id, { lanesShared: true })
     return true
   }
 
@@ -384,6 +408,7 @@ export function App() {
     }
     listTrips().then(setTrips, () => {})
     void loadCommunity().then(setCommunity)
+    void loadLanes().then(setFound)
     const left = loadActive()
     if (left) {
       setDestination(left.destination)
@@ -415,17 +440,24 @@ export function App() {
     if (!a || !b || distanceM(a, b) < ARRIVED_M) return setQuote(null)
     const key = quoteKey(a, b)
     const base = { key, from: a, to: b, inDhaka: inDhaka(a) && inDhaka(b) }
-    setQuote({ ...base, metres: null, rough: false, path: null })
+    setQuote({ ...base, metres: null, rough: false, path: null, saved: 0 })
     let gone = false
     void findRoute(a, b).then((r) => {
       if (gone) return
-      setQuote({ ...base, metres: r ? pathLength(r.path) : roughRoad(a, b), rough: !r, path: r?.path ?? null })
-      if (!r || screenRef.current !== 'home') return
-      map.current?.showRoute(r.path)
-      map.current?.fit(r.path)
+      const way = r && takeShortcuts(r.path, lanes.current)
+      setQuote({ ...base, metres: way ? pathLength(way.path) : roughRoad(a, b), rough: !way, path: way?.path ?? null, saved: way?.saved ?? 0 })
+      if (!way || screenRef.current !== 'home') return
+      map.current?.showRoute(way.path)
+      map.current?.fit(way.path)
     })
     return () => void (gone = true)
   }, [a, b])
+
+  // The rider's own finds work for them at once. Everyone else's wait until enough trips agree.
+  useEffect(() => {
+    lanes.current = [...found.map((l) => l.path), ...trips.flatMap((t) => t.lanes ?? [])].filter((l) => pathLength(l) >= MIN_LANE_M)
+    void map.current?.showLanes(lanes.current)
+  }, [found, trips])
 
   const bell = () => ring(ride.current?.vehicle ?? 'rickshaw')
 
@@ -504,7 +536,7 @@ export function App() {
           <FarePanel ride={live} arrived={arrived} onSave={save} onBack={live.demo ? null : backToRide} onDiscard={home} />
         )}
         {screen === 'summary' && trip && (
-          <SummaryPanel key={trip.id} onTell={() => tellOthers(trip)} trip={trip} pic={pics?.[trip.vehicle]} onNew={home} onHistory={() => setScreen('history')} onDelete={() => removeTrip(trip)} />
+          <SummaryPanel key={trip.id} onTell={() => tellOthers(trip)} onAddLanes={() => addLanes(trip)} trip={trip} pic={pics?.[trip.vehicle]} onNew={home} onHistory={() => setScreen('history')} onDelete={() => removeTrip(trip)} />
         )}
         {screen === 'history' && <HistoryPanel trips={trips} pics={pics} onOpen={openTrip} onBack={home} />}
       </main>
