@@ -2,10 +2,12 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { Driver, GpsFollower, type Controls } from './lib/driver'
 import { distanceM, formatDistance, pathLength, pointAlong, type LngLat, type Place, type VehicleType } from './lib/geo'
 import { inDhaka, roughRoad } from './lib/fare'
-import { setLang, tr, type Lang } from './lib/i18n'
+import { placeText, setLang, tr, type Lang } from './lib/i18n'
 import { holdScreen, isPhone, locateOnce, watchGps, type GpsProblem } from './lib/location'
 import { findLanes } from './lib/findLanes'
 import { MIN_LANE_M, takeShortcuts, type Lane } from './lib/lanes'
+import { loadPlaces, mapLink, metresLeft, minutesFor, savePlaces, sendText, withRecent, type Places } from './lib/extras'
+import { MOODS, moodNow, type Mood } from './street/mood'
 import type { Community } from './lib/community'
 import { findRoute, loadCommunity, loadLanes, placeName, sendLanes, sendReport } from './lib/services'
 import { ring } from './lib/sound'
@@ -13,7 +15,7 @@ import { deleteTrip, keepActive, listTrips, loadActive, saveTrip, type ActiveRid
 import { addFix, newTrack, type Fix } from './lib/tracker'
 import { DHAKA, RideMap, type View } from './map/RideMap'
 import { vehiclePictures } from './map/vehicles'
-import { BellButton, DrivePad, FarePanel, HistoryPanel, HomePanel, RidePanel, SummaryPanel } from './panels'
+import { BellButton, DrivePad, FarePanel, HistoryPanel, HomePanel, inText, RidePanel, SummaryPanel } from './panels'
 
 const ARRIVED_M = 45
 const ARRIVED_ON_SCREEN_M = 14
@@ -73,6 +75,9 @@ export function App() {
   const [found, setFound] = useState<Lane[]>([])
   const lanes = useRef<LngLat[][]>([])
   const [quote, setQuote] = useState<Quote | null>(null)
+  const [mood, setMood] = useState<Mood>(moodNow)
+  const [places, setPlacesState] = useState<Places>(loadPlaces)
+  const setPlaces = (p: Places) => (savePlaces(p), setPlacesState(p))
   const [, setLangState] = useState<Lang>('en')
   const [trip, setTrip] = useState<Trip | null>(null)
 
@@ -224,6 +229,7 @@ export function App() {
     map.current?.showDestination(goal?.at ?? null)
     setRouteLength(found ? pathLength(found.path) : null)
     setBusy(false)
+    if (goal && goal !== DEMO_END) setPlaces(withRecent(places, goal))
     const fare = Number(agreed)
     const r: ActiveRide = {
       id: crypto.randomUUID(), vehicle, from: begin.name, destination: goal, agreedFare: fare > 0 ? fare : null,
@@ -459,6 +465,29 @@ export function App() {
     void map.current?.showLanes(lanes.current)
   }, [found, trips])
 
+  const left = live?.destination && live.track.last ? metresLeft(live.track.last.at, live.destination.at, route.current) : null
+
+  /** A message for family: only when the rider presses the button, and only to whom they choose. */
+  function tellFamily() {
+    const r = ride.current
+    const at = r?.track.last?.at
+    if (!r || !at) return Promise.resolve('waiting' as const)
+    const eta = left === null ? null : minutesFor(left, r.vehicle)
+    return sendText([
+      r.destination && r.destination.name !== 'Pinned place'
+        ? tr('I am in a {v}, going to {p}.', { v: tr(r.vehicle === 'tesla' ? 'Bangla Tesla' : 'rickshaw'), p: inText(placeText(r.destination.name)) })
+        : tr('I am on the way in a {v}.', { v: tr(r.vehicle === 'tesla' ? 'Bangla Tesla' : 'rickshaw') }),
+      eta && tr('About {n} minutes left.', { n: eta.low === eta.high ? eta.low : `${eta.low}–${eta.high}` }),
+      tr('Where I am now:'), mapLink(at),
+    ].filter(Boolean).join(' '))
+  }
+
+  function changeMood() {
+    const next = MOODS[(MOODS.indexOf(mood) + 1) % MOODS.length]
+    setMood(next)
+    map.current?.setMood(next)
+  }
+
   const bell = () => ring(ride.current?.vehicle ?? 'rickshaw')
 
   // Arrow keys and WASD steer while driving on screen.
@@ -507,6 +536,7 @@ export function App() {
       {alert && <p className="notice" role="status">{alert}</p>}
       {screen === 'ride' && view === 'street' && (
         <>
+          <button className="mood" onClick={changeMood}>{tr({ day: 'Day', night: 'Night', rain: 'Rain' }[mood])}</button>
           {road && !alert && <p className="road">{road}</p>}
           <a className="credit" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">© OpenStreetMap, OpenMapTiles, OpenFreeMap</a>
         </>
@@ -528,10 +558,10 @@ export function App() {
             onPick={(w) => (pickingRef.current = w)} destination={destination} onDestination={chooseDestination}
             near={() => from?.at ?? map.current?.center() ?? DHAKA} agreed={agreed} onAgreed={setAgreed} busy={busy}
             onLocate={locate} onStart={() => start(false)} onDemo={() => start(true)}
-            trips={trips} quote={quote} community={community} onLang={(l) => (setLang(l), setLangState(l))} onHistory={() => setScreen('history')}
+            trips={trips} quote={quote} community={community} places={places} onPlaces={setPlaces} onLang={(l) => (setLang(l), setLangState(l))} onHistory={() => setScreen('history')}
           />
         )}
-        {screen === 'ride' && live && <RidePanel ride={live} routeLength={routeLength} auto={auto} pace={pace} onAuto={toggleAuto} onPace={changePace} onScreen={driveOnScreen} onEnd={() => finish(false)} />}
+        {screen === 'ride' && live && <RidePanel ride={live} left={left} onFamily={tellFamily} routeLength={routeLength} auto={auto} pace={pace} onAuto={toggleAuto} onPace={changePace} onScreen={driveOnScreen} onEnd={() => finish(false)} />}
         {screen === 'fare' && live && (
           <FarePanel ride={live} arrived={arrived} onSave={save} onBack={live.demo ? null : backToRide} onDiscard={home} />
         )}

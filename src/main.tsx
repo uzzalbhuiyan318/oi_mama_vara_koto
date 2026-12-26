@@ -5,6 +5,7 @@ import '@fontsource/hind-siliguri/400.css'
 import '@fontsource/hind-siliguri/600.css'
 import './styles.css'
 import { lang } from './lib/i18n'
+import './lib/install'
 import { App } from './App'
 
 document.documentElement.lang = lang

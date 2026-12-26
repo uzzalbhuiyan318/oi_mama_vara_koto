@@ -105,6 +105,7 @@ export class City {
 
   constructor() {
     const std = (o: T.MeshLambertMaterialParameters) => new T.MeshLambertMaterial(o)
+    const shops = tex.shops()
     this.mat = {
       road: std({ map: tex.asphalt() }),
       walk: std({ map: tex.bricks() }),
@@ -113,10 +114,12 @@ export class City {
       mark: std({ color: '#f4f4ee' }),
       green: std({ color: '#6fae4c' }),
       water: std({ color: '#4f9fb5' }),
-      plaster: std({ map: tex.facade('plaster'), vertexColors: true }),
-      brick: std({ map: tex.facade('brick'), vertexColors: true }),
-      glass: std({ map: tex.facade('glass'), vertexColors: true }),
-      shop: std({ map: tex.shops() }),
+      plaster: std({ map: tex.facade('plaster'), vertexColors: true, emissive: '#ffffff', emissiveMap: tex.litWindows('plaster'), emissiveIntensity: 0 }),
+      brick: std({ map: tex.facade('brick'), vertexColors: true, emissive: '#ffffff', emissiveMap: tex.litWindows('brick'), emissiveIntensity: 0 }),
+      glass: std({ map: tex.facade('glass'), vertexColors: true, emissive: '#ffffff', emissiveMap: tex.litWindows('glass'), emissiveIntensity: 0 }),
+      shop: std({ map: shops, emissive: '#ffffff', emissiveMap: shops, emissiveIntensity: 0 }),
+      lamp: new T.MeshBasicMaterial({ color: '#ffe2a8', fog: false, visible: false }),
+      pool: new T.MeshBasicMaterial({ map: tex.glow(), blending: T.AdditiveBlending, transparent: true, depthWrite: false, fog: false, visible: false }),
       roof: std({ vertexColors: true }),
       concrete: std({ color: '#c3beb3' }),
       bark: std({ color: '#7a5a3f' }),
@@ -130,9 +133,21 @@ export class City {
       trunk: new T.CylinderGeometry(0.14, 0.2, 1, 6).translate(0, 0.5, 0),
       crown,
       pole: new T.CylinderGeometry(0.11, 0.15, 8, 6).translate(0, 4, 0),
+      lamp: new T.BoxGeometry(0.6, 0.12, 0.26),
+      pool: new T.CircleGeometry(6.5, 24).rotateX(-Math.PI / 2),
       arm: new T.BoxGeometry(1.7, 0.12, 0.12),
       tank: new T.CylinderGeometry(0.7, 0.7, 1.5, 10).translate(0, 0.95, 0),
     }
+  }
+
+  /** How brightly windows, shops and street lamps are lit, 0–1, and how wet the road is. */
+  light(on: number, wet: boolean) {
+    for (const k of FACADES) this.mat[k].emissiveIntensity = on * 0.9
+    this.mat.shop.emissiveIntensity = on * 0.75
+    this.mat.lamp.visible = this.mat.pool.visible = on > 0
+    this.mat.pool.color.setScalar(on * 0.42)
+    this.mat.road.color.set(wet ? '#8d979d' : '#ffffff')
+    this.mat.walk.color.set(wet ? '#a9aeb0' : '#ffffff')
   }
 
   private cell(k: string) {
@@ -255,6 +270,7 @@ export class City {
     for (const s of Object.values(this.shape)) s.dispose()
     for (const m of Object.values(this.mat)) {
       if ('map' in m) (m.map as T.Texture | null)?.dispose()
+      if ('emissiveMap' in m) (m.emissiveMap as T.Texture | null)?.dispose()
       m.dispose()
     }
   }
@@ -393,7 +409,7 @@ export class City {
         im.setMatrixAt(i, o.matrix)
         if (color) im.setColorAt(i, new T.Color(color(i)))
       }
-      im.castShadow = true
+      im.castShadow = m !== this.mat.pool && m !== this.mat.lamp
       im.computeBoundingSphere()
       out.add(im)
     }
@@ -415,6 +431,12 @@ export class City {
       o.position.set(poles[i].at[0], 7.45, poles[i].at[1])
       o.rotation.y = Math.atan2(-poles[i].dir[0], -poles[i].dir[1])
     })
+    many(this.shape.lamp, this.mat.lamp, poles.length, (i, o) => {
+      o.position.set(poles[i].at[0], 7.32, poles[i].at[1])
+      o.rotation.y = Math.atan2(-poles[i].dir[0], -poles[i].dir[1])
+    })
+    // Just above the road and pavement, so the light falls on both.
+    many(this.shape.pool, this.mat.pool, poles.length, (i, o) => o.position.set(poles[i].at[0], 0.2, poles[i].at[1]))
     many(this.shape.tank, this.mat.tank, tanks.length, (i, o) => o.position.set(tanks[i].at[0], tanks[i].y - 0.2, tanks[i].at[1]))
     if (wires.length) {
       const wg = new T.BufferGeometry()

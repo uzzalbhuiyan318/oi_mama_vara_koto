@@ -3,6 +3,7 @@ import type { Pose } from '../lib/driver'
 import type { LngLat, VehicleType } from '../lib/geo'
 import { Rig } from '../map/vehicles'
 import { City } from './city'
+import { LOOK, type Mood } from './mood'
 import * as tex from './textures'
 import { loadTile, Local, nearest, snapToRoad, type Pt, type Sign } from './tiles'
 import { Traffic } from './traffic'
@@ -15,6 +16,12 @@ export class StreetView {
   private scene = new T.Scene()
   private camera = new T.PerspectiveCamera(58, 1, 0.4, 700)
   private sun = new T.DirectionalLight('#fff0d2', 2.6)
+  private fill = new T.HemisphereLight()
+  private lamp = new T.SpotLight('#ffe3ad', 0, 34, 0.5, 0.7, 1.2)
+  private dome!: T.Mesh<T.SphereGeometry, T.MeshBasicMaterial>
+  private skies: Partial<Record<Mood, T.Texture>> = {}
+  private rain: T.LineSegments | null = null
+  private mood: Mood = 'day'
   private city = new City()
   private traffic = new Traffic()
   private ground: T.Mesh
@@ -39,18 +46,16 @@ export class StreetView {
   private roadName = ''
   private dead = false
 
-  constructor(private canvas: HTMLCanvasElement, origin: LngLat, vehicle: VehicleType, private on: { road(name: string): void; trouble(): void }) {
+  constructor(private canvas: HTMLCanvasElement, origin: LngLat, vehicle: VehicleType, mood: Mood, private on: { road(name: string): void; trouble(): void }) {
     this.local = new Local(origin)
     this.renderer = new T.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' })
     this.renderer.setPixelRatio(Math.min(devicePixelRatio, 1.75))
     this.renderer.shadowMap.enabled = true
     this.renderer.shadowMap.type = T.PCFShadowMap
     this.renderer.toneMapping = T.ACESFilmicToneMapping
-    this.renderer.toneMappingExposure = 1.12
 
     this.scene.fog = new T.Fog(tex.HAZE, 90, 330)
-    const dome = new T.Mesh(new T.SphereGeometry(600, 32, 16), new T.MeshBasicMaterial({ map: tex.sky(), side: T.BackSide, fog: false, depthWrite: false, toneMapped: false }))
-    dome.name = 'dome'
+    const dome = (this.dome = new T.Mesh(new T.SphereGeometry(600, 32, 16), new T.MeshBasicMaterial({ side: T.BackSide, fog: false, depthWrite: false, toneMapped: false })))
     dome.renderOrder = -1
     this.ground = new T.Mesh(new T.PlaneGeometry(1400, 1400).rotateX(-Math.PI / 2), new T.MeshLambertMaterial({ color: '#b9ab8f' }))
     this.ground.position.y = -0.1
@@ -73,8 +78,57 @@ export class StreetView {
     this.goal.add(pin, ball, ring)
     this.goal.visible = false
 
-    this.scene.add(dome, this.ground, new T.HemisphereLight('#dff0ff', '#a59a82', 2.1), this.sun, this.sun.target, this.city.group, this.traffic.group, this.rig.group, this.route, this.goal)
+    this.scene.add(dome, this.ground, this.fill, this.sun, this.sun.target, this.city.group, this.traffic.group, this.rig.group, this.route, this.goal)
+    // The lamp hangs under the front of the vehicle and lights the road ahead.
+    this.lamp.position.set(0, 1.5, -1.6)
+    this.lamp.target.position.set(0, 0, -14)
+    this.rig.group.add(this.lamp, this.lamp.target)
+    this.setMood(mood)
     this.watchDrag()
+  }
+
+  setMood(m: Mood) {
+    this.mood = m
+    const l = LOOK[m]
+    this.dome.material.map = this.skies[m] ??= { day: tex.sky, night: tex.nightSky, rain: tex.rainSky }[m]()
+    this.dome.material.needsUpdate = true
+    Object.assign(this.scene.fog as T.Fog, { near: l.near, far: l.far }).color.set(l.haze)
+    this.fill.color.set(l.sky)
+    this.fill.groundColor.set(l.earth)
+    this.fill.intensity = l.fill
+    this.sun.color.set(l.sun)
+    this.sun.intensity = l.beam
+    this.renderer.toneMappingExposure = l.exposure
+    this.lamp.intensity = m === 'night' ? 60 : 0
+    this.city.light(l.lamps, m === 'rain')
+    if (m === 'rain' && !this.rain) this.scene.add((this.rain = this.makeRain()))
+    if (this.rain) this.rain.visible = m === 'rain'
+  }
+
+  /** Streaks in a box that goes along with the camera. */
+  private makeRain() {
+    const pos: number[] = []
+    for (let i = 0; i < 900; i++) {
+      const [x, y, z] = [(Math.random() - 0.5) * 36, Math.random() * 16, (Math.random() - 0.5) * 36]
+      pos.push(x, y, z, x + 0.05, y + 0.65, z)
+    }
+    const g = new T.BufferGeometry().setAttribute('position', new T.Float32BufferAttribute(pos, 3))
+    const r = new T.LineSegments(g, new T.LineBasicMaterial({ color: '#eaf3f6', transparent: true, opacity: 0.42, fog: false, depthWrite: false }))
+    r.frustumCulled = false
+    return r
+  }
+
+  private fall(dt: number) {
+    const p = this.rain!.geometry.attributes.position as T.BufferAttribute
+    const a = p.array as Float32Array
+    const drop = Math.min(dt, 0.1) * 15
+    for (let i = 1; i < a.length; i += 6) {
+      const up = a[i] - drop < 0 ? 16 : 0
+      a[i] += up - drop
+      a[i + 3] += up - drop
+    }
+    p.needsUpdate = true
+    this.rain!.position.set(this.camera.position.x, 0, this.camera.position.z)
   }
 
   /** Drag sideways to look around; the camera returns behind the vehicle on release. */
@@ -236,7 +290,8 @@ export class StreetView {
     this.camera.position.set(mx + bx * back, 3.1 + this.pull * 0.05, mz + bz * back)
     const ahead = yaw - this.bend * 0.35
     this.camera.lookAt(mx - Math.sin(ahead) * 9, 1.5, mz - Math.cos(ahead) * 9)
-    this.scene.getObjectByName('dome')!.position.set(this.camera.position.x, 0, this.camera.position.z)
+    if (this.mood === 'rain') this.fall(dt)
+    this.dome.position.set(this.camera.position.x, 0, this.camera.position.z)
     this.ground.position.set(p[0], -0.1, p[1])
     // Move the shadow area in steps so its edges do not shimmer.
     const [sx, sz] = [Math.round((p[0] - bx * 24) / 4) * 4, Math.round((p[1] - bz * 24) / 4) * 4]
@@ -276,6 +331,8 @@ export class StreetView {
       s.material.map?.dispose()
       s.material.dispose()
     }
+    for (const t of Object.values(this.skies)) t.dispose()
+    this.rain?.geometry.dispose()
     this.renderer.dispose()
     this.renderer.forceContextLoss()
   }

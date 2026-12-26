@@ -25,7 +25,7 @@ button:disabled { opacity: 0.55; cursor: default; }
 .street[hidden] { display: none; }
 .street canvas { display: block; width: 100%; touch-action: none; }
 .road { position: absolute; z-index: 1; top: max(12px, env(safe-area-inset-top)); left: 12px; max-width: calc(100% - 150px); background: #0b6e4f; color: #fff; border: 2px solid #fff; border-radius: 8px; padding: 4px 12px; font: 600 17px/1.25 'Baloo Da 2', 'Hind Siliguri', sans-serif; }
-.credit { position: absolute; z-index: 1; top: 2px; right: 8px; font-size: 10px; color: var(--ink); text-decoration: none; }
+.credit { position: absolute; z-index: 1; top: 2px; right: 8px; font-size: 10px; color: var(--ink); text-decoration: none; background: #ffffffb0; padding: 0 4px; border-radius: 4px; }
 .map .maplibregl-ctrl-bottom-right { inset: 0 0 auto auto; }
 
 /* Sheet: the scalloped edge is the fringe of a rickshaw hood. */
@@ -157,3 +157,21 @@ dialog::backdrop { background: #14282dcc; }
 @media (max-width: 859px) {
   body:has(#nl-badge-frame) .sheet { border-bottom: 60px solid #fff; padding-bottom: 2px; max-height: 80%; }
 }
+
+.mood { border: 1.5px solid #ffffffb0; position: absolute; z-index: 1; top: 202px; right: 10px; min-width: 64px; padding: 0 14px; border-radius: 12px; background: var(--ink); color: #fff; font-weight: 600; font-size: 15px; box-shadow: 0 2px 10px #14282d40; }
+.chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.chips button:not(.link) { max-width: 100%; padding: 0 14px; border-radius: 10px; background: var(--tint); font-weight: 600; font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chips .own, .chips [aria-pressed='true'] { background: var(--teal) !important; color: #fff; }
+.safety { display: grid; grid-template-columns: 1fr auto; gap: 8px; }
+.safety > button { background: var(--tint); color: var(--teal); font-weight: 600; border-radius: 10px; padding: 0 12px; }
+.safety a { display: grid; place-items: center; min-height: 44px; padding: 0 14px; border-radius: 10px; border: 1.5px solid #b01045; color: #b01045; font-weight: 600; text-decoration: none; }
+.safety .hint { grid-column: 1 / -1; }
+.split { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.split > div { display: flex; gap: 4px; }
+.split button { width: 44px; border-radius: 10px; background: var(--tint); font-weight: 600; }
+.split [aria-pressed='true'] { background: var(--teal); color: #fff; }
+.months { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.months th, .months td { padding: 6px 0; text-align: right; border-bottom: 1px solid var(--line); }
+.months th:first-child { text-align: left; }
+.months thead th { font-weight: 400; font-size: 14px; color: var(--soft); }
+.months td:last-child { font-weight: 600; }

@@ -151,6 +151,65 @@ export const shops = () =>
     }
   })
 
+/** Windows with the light on, black elsewhere. Lines up with `facade`. */
+export const litWindows = (kind: 'plaster' | 'brick' | 'glass') =>
+  paint(256, 256, (c) => {
+    c.fillStyle = '#000000'
+    c.fillRect(0, 0, 256, 256)
+    for (let f = 0; f < 4; f++) {
+      for (let b = 0; b < 4; b++) {
+        if (rnd() > 0.45) continue
+        c.fillStyle = ['#ffd58a', '#ffe6b0', '#ffc46b', '#dfeaff'][Math.floor(rnd() * 4)]
+        if (kind === 'glass') c.fillRect(b * 64 + 2, f * 64 + 4, 60, 50)
+        else c.fillRect(b * 64 + 17, f * 64 + 16, 30, 30)
+      }
+    }
+  })
+
+/** A soft round glow for street lamps. */
+export const glow = () =>
+  paint(128, 128, (c) => {
+    const g = c.createRadialGradient(64, 64, 0, 64, 64, 64)
+    g.addColorStop(0, '#ffcf85')
+    g.addColorStop(0.35, '#80602f')
+    g.addColorStop(1, '#000000')
+    c.fillStyle = g
+    c.fillRect(0, 0, 128, 128)
+  }, false)
+
+export const nightSky = () =>
+  paint(1024, 512, (c) => {
+    const g = c.createLinearGradient(0, 0, 0, 256)
+    g.addColorStop(0, '#060b1c')
+    g.addColorStop(0.6, '#101a33')
+    g.addColorStop(1, '#18233a')
+    c.fillStyle = g
+    c.fillRect(0, 0, 1024, 256)
+    c.fillStyle = '#18233a'
+    c.fillRect(0, 256, 1024, 256)
+    for (let i = 0; i < 260; i++) {
+      c.fillStyle = `rgba(255,255,255,${0.15 + rnd() * 0.5})`
+      c.beginPath()
+      c.arc(rnd() * 1024, rnd() * 215, 0.35 + rnd() * 0.3, 0, Math.PI * 2)
+      c.fill()
+    }
+    c.fillStyle = '#f4efd9'
+    c.beginPath()
+    c.arc(560, 120, 11, 0, Math.PI * 2)
+    c.fill()
+  }, false)
+
+export const rainSky = () =>
+  paint(16, 256, (c) => {
+    const g = c.createLinearGradient(0, 0, 0, 128)
+    g.addColorStop(0, '#5f6d75')
+    g.addColorStop(1, '#98a5aa')
+    c.fillStyle = g
+    c.fillRect(0, 0, 16, 256)
+    c.fillStyle = '#98a5aa'
+    c.fillRect(0, 128, 16, 128)
+  }, false)
+
 export const sky = () =>
   paint(1024, 512, (c) => {
     const g = c.createLinearGradient(0, 0, 0, 256)

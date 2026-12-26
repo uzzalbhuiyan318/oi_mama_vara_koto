@@ -3,6 +3,7 @@ import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url'
 import 'maplibre-gl/dist/maplibre-gl.css'
 import type { Mover, Streets } from '../lib/driver'
 import type { LngLat, VehicleType } from '../lib/geo'
+import { moodNow, type Mood } from '../street/mood'
 import { StreetView } from '../street/StreetView'
 import { mapStyle } from './style'
 import { VehicleLayer } from './VehicleLayer'
@@ -30,6 +31,7 @@ export class RideMap {
   private ready: Promise<void>
   private view: View = 'free'
   private street: StreetView | null = null
+  private mood = moodNow()
   private routePath: LngLat[] = []
   private lanes: LngLat[][] = []
   private goal: LngLat | null = null
@@ -117,7 +119,7 @@ export class RideMap {
     const canvas = document.createElement('canvas')
     this.streetEl.append(canvas)
     try {
-      this.street = new StreetView(canvas, at, vehicle, {
+      this.street = new StreetView(canvas, at, vehicle, this.mood, {
         road: this.on.onRoad,
         trouble: () => this.view === 'street' && this.setView('ride'),
       })
@@ -211,6 +213,11 @@ export class RideMap {
     if (trail === this.trail) return
     this.trail = trail
     void this.setLine('trail', trail.length > 1 ? trail : [])
+  }
+
+  setMood(m: Mood) {
+    this.mood = m
+    this.street?.setMood(m)
   }
 
   setView(v: View) {

@@ -4,6 +4,8 @@ import { PACES, type Controls } from './lib/driver'
 import { compareFare, fareRange, inDhaka, meter, ownRange, RATE_SOURCE } from './lib/fare'
 import { bnDigits, lang, num, placeText, tr, type Lang } from './lib/i18n'
 import { paidFor, type Community } from './lib/community'
+import { byMonth, minutesFor, recentOf, share as part, type Places } from './lib/extras'
+import { install, installState, onInstallChange } from './lib/install'
 import { MIN_TRIPS } from './lib/lanes'
 import { shareTrip } from './lib/shareCard'
 import { reportOf, searchPlaces, searchPlacesBackup } from './lib/services'
@@ -13,7 +15,11 @@ import type { ActiveRide, Trip } from './lib/store'
 const VEHICLES: Record<VehicleType, string> = { rickshaw: 'Rickshaw', tesla: 'Bangla Tesla' }
 const vehicleName = (v: VehicleType) => tr(VEHICLES[v])
 const inline = (s: string) => tr(s).toLowerCase()
-const inText = (name: string) => name.replace(/^(Near|Your) /, (w) => w.toLowerCase())
+export const inText = (name: string) => name.replace(/^(Near|Your) /, (w) => w.toLowerCase())
+const minutes = (metres: number, v: VehicleType) => {
+  const m = minutesFor(metres, v)
+  return tr('{n} min', { n: m.low === m.high ? m.low : `${m.low}–${m.high}` })
+}
 type Pics = Record<VehicleType, string> | null
 
 function Fact({ label, value }: { label: string; value: string }) {
@@ -129,7 +135,7 @@ function VaraGuide({ quote, vehicle, trips, destination, community }: { communit
       <div className="row">
         <div>
           <h2>{tr('Vara koto?')}</h2>
-          <small>{quote.rough ? tr('about {d}', { d: far }) : tr('{d} by road', { d: far })}</small>
+          <small>{quote.rough ? tr('about {d}', { d: far }) : tr('{d} by road', { d: far })}, {tr('usually {t}', { t: minutes(quote.metres, vehicle) })}</small>
         </div>
         {official && <strong className="price">{takaRange(official)}</strong>}
       </div>
@@ -171,7 +177,27 @@ function verdictOf(fare: number, metres: number, start: LngLat | undefined): { t
   return { text, diff }
 }
 
+/** One tap for the places people go to again and again. Kept on this phone only. */
+function PlaceChips({ places, onPick, onClear }: { places: Places; onPick(p: Place): void; onClear(): void }) {
+  const list = [...(['home', 'work'] as const).flatMap((k) => (places[k] ? [{ label: tr(k === 'home' ? 'Home' : 'Work'), place: places[k], own: true }] : [])), ...recentOf(places).map((place) => ({ label: placeText(place.name), place, own: false }))]
+  if (!list.length) return null
+  return (
+    <div className="chips">
+      {list.map((c, i) => <button type="button" key={i} className={c.own ? 'own' : ''} onClick={() => onPick(c.place)}>{c.label}</button>)}
+      <button type="button" className="link" onClick={() => confirm(tr('Remove your saved and recent places from this phone?')) && onClear()}>{tr('Clear')}</button>
+    </div>
+  )
+}
+
+function InstallApp() {
+  const [state, setState] = useState(installState)
+  useEffect(() => onInstallChange(() => setState(installState())), [])
+  if (state === 'button') return <button type="button" className="second" onClick={() => void install()}>{tr('Install as an app')}</button>
+  return state && <p className="hint">{tr('To keep this as an app: tap Share, then Add to Home Screen.')}</p>
+}
+
 export function HomePanel(p: {
+  places: Places; onPlaces(p: Places): void
   pics: Pics; vehicle: VehicleType; onVehicle(v: VehicleType): void
   from: Start | null; onFrom(s: Start | null): void; locating: boolean; onPick(which: 'from' | 'to'): void
   destination: Place | null; onDestination(d: Place | null): void; near(): LngLat
@@ -219,7 +245,19 @@ export function HomePanel(p: {
             <button type="button" className="link" onClick={() => (p.onDestination(null), p.onPick('to'))}>{tr('Change')}</button>
           </p>
         ) : (
-          <PlaceSearch id="destination" near={p.near} onFocus={() => p.onPick('to')} onPick={(d) => p.onDestination(d)} />
+          <>
+            <PlaceSearch id="destination" near={p.near} onFocus={() => p.onPick('to')} onPick={(d) => p.onDestination(d)} />
+            <PlaceChips places={p.places} onPick={(d) => p.onDestination(d)} onClear={() => p.onPlaces({ recent: [] })} />
+          </>
+        )}
+        {p.destination && (
+          <div className="chips">
+            {(['home', 'work'] as const).map((k) => {
+              const d = p.destination!
+              const saved = p.places[k]?.at.join() === d.at.join()
+              return <button type="button" key={k} aria-pressed={saved} onClick={() => p.onPlaces({ ...p.places, [k]: saved ? undefined : { name: d.name, at: d.at } })}>{tr(saved ? (k === 'home' ? 'Saved as Home' : 'Saved as Work') : k === 'home' ? 'Save as Home' : 'Save as Work')}</button>
+            })}
+          </div>
         )}
       </div>
       {p.quote && <VaraGuide quote={p.quote} vehicle={p.vehicle} community={p.community} trips={p.trips} destination={p.destination} />}
@@ -232,6 +270,7 @@ export function HomePanel(p: {
         <button type="button" className="quiet" disabled={p.busy} onClick={p.onDemo}>{tr('Try a demo ride')}</button>
         {p.trips.length > 0 && <button type="button" className="quiet" onClick={p.onHistory}>{tr('My trips')} ({num(p.trips.length)})</button>}
       </div>
+      <InstallApp />
     </form>
   )
 }
@@ -264,7 +303,23 @@ export function DrivePad({ onPress, onBell }: { onPress(k: keyof Controls, on: b
   )
 }
 
-export function RidePanel({ ride, routeLength, auto, pace, onAuto, onPace, onScreen, onEnd }: {
+const FAMILY: Record<string, string> = {
+  waiting: 'Waiting for your GPS position. Try again in a moment.', copied: 'Copied. Paste it in a message.', failed: 'It could not be shared on this device.',
+}
+
+function Safety({ onFamily }: { onFamily(): Promise<string> }) {
+  const [said, setSaid] = useState('')
+  return (
+    <div className="safety">
+      <button type="button" onClick={async () => setSaid(FAMILY[await onFamily()] ?? '')}>{tr('Tell family where I am')}</button>
+      <a href="tel:999" aria-label={tr('Call 999, emergency')}>{tr('Emergency 999')}</a>
+      {said && <p className="hint" role="status">{tr(said)}</p>}
+    </div>
+  )
+}
+
+export function RidePanel({ left, onFamily, ride, routeLength, auto, pace, onAuto, onPace, onScreen, onEnd }: {
+  left: number | null; onFamily(): Promise<string>
   ride: ActiveRide; routeLength: number | null; auto: boolean; pace: number
   onAuto(): void; onPace(n: number): void; onScreen(): void; onEnd(): void
 }) {
@@ -277,7 +332,7 @@ export function RidePanel({ ride, routeLength, auto, pace, onAuto, onPace, onScr
   const metered = !!track.path[0] && inDhaka(track.path[0])
   const elapsed = (ride.demo ? (track.last?.t ?? ride.startedAt) : now) - ride.startedAt
   const straight = destination && track.last ? distanceM(track.last.at, destination.at) : null
-  const progress = straight === null ? null : track.distance / (track.distance + straight || 1)
+  const progress = straight === null ? null : track.distance / (track.distance + (left ?? straight) || 1)
   return (
     <section>
       <header className="title">
@@ -295,6 +350,7 @@ export function RidePanel({ ride, routeLength, auto, pace, onAuto, onPace, onScr
         <Fact label={tr('Speed')} value={`${num(Math.round(track.speed * 3.6))} ${tr('km/h')}`} />
         {metered && <Fact label={tr('Meter')} value={taka(meter(track.distance))} />}
       </dl>
+      {left !== null && <p><strong>{tr('{d} left, about {t}', { d: formatDistance(left), t: minutes(left, ride.vehicle) })}</strong></p>}
       <p className="hint">
         {[
           tr('From {p}', { p: inText(placeText(ride.from)) }),
@@ -313,6 +369,7 @@ export function RidePanel({ ride, routeLength, auto, pace, onAuto, onPace, onScr
       ) : (
         <p className="hint">{tr('The vehicle moves when you move. Keep this screen open.')} <button className="link" onClick={onScreen}>{tr('Drive on screen')}</button></p>
       )}
+      {!ride.demo && <Safety onFamily={onFamily} />}
       <button className="main" onClick={onEnd}>{tr('End journey')}</button>
     </section>
   )
@@ -394,6 +451,18 @@ function NewLane({ trip, onAdd }: { trip: Trip; onAdd(): Promise<boolean> }) {
   )
 }
 
+function Split({ fare }: { fare: number }) {
+  const [people, setPeople] = useState(1)
+  return (
+    <div className="split">
+      <span id="split">{people > 1 ? <><strong>{tr('{t} each', { t: taka(part(fare, people)) })}</strong> {tr('for {n} people', { n: people })}</> : tr('Split with friends')}</span>
+      <div role="group" aria-labelledby="split">
+        {[1, 2, 3, 4, 5].map((n) => <button type="button" key={n} aria-pressed={people === n} onClick={() => setPeople(n)}>{num(n)}</button>)}
+      </div>
+    </div>
+  )
+}
+
 export function SummaryPanel({ trip, pic, onNew, onHistory, onDelete, onTell, onAddLanes }: { onAddLanes(): Promise<boolean>; onTell(): Promise<boolean>; trip: Trip; pic?: string; onNew(): void; onHistory(): void; onDelete(): void }) {
   const verdict = verdictOf(trip.fare, trip.distance, trip.path[0])
   const [sharing, setSharing] = useState('')
@@ -424,6 +493,7 @@ export function SummaryPanel({ trip, pic, onNew, onHistory, onDelete, onTell, on
       </dl>
       {verdict && <p className={`verdict ${verdict.diff > 0 ? 'over' : ''}`}>{verdict.text}</p>}
       <p className="hint">{when(trip.startedAt)}</p>
+      <Split fare={trip.fare} />
       <NewLane trip={trip} onAdd={onAddLanes} />
       <TellOthers trip={trip} onTell={onTell} />
       <button className="main" disabled={sharing === 'Making the picture…'} onClick={share}>{tr('Share')}</button>
@@ -450,6 +520,16 @@ export function HistoryPanel({ trips, pics, onOpen, onBack }: { trips: Trip[]; p
           {real.length === 1 ? tr('1 trip') : tr('{n} trips', { n: real.length })}, {formatDistance(real.reduce((s, t) => s + t.distance, 0))}, {tr('{t} paid', { t: taka(real.reduce((s, t) => s + t.fare, 0)) })}
           {real.length < trips.length && ` ${tr('(on-screen rides not counted)')}`}
         </p>
+      )}
+      {real.length > 0 && (
+        <table className="months">
+          <thead><tr><th scope="col">{tr('Month')}</th><th scope="col">{tr('Trips')}</th><th scope="col">{tr('Distance')}</th><th scope="col">{tr('Vara')}</th></tr></thead>
+          <tbody>
+            {byMonth(trips).slice(0, 6).map((m) => (
+              <tr key={m.key}><th scope="row">{new Date(m.start).toLocaleDateString(lang === 'bn' ? 'bn-BD' : 'en-GB', { month: 'short', year: 'numeric' })}</th><td>{num(m.trips)}</td><td>{formatDistance(m.metres)}</td><td>{taka(m.fare)}</td></tr>
+            ))}
+          </tbody>
+        </table>
       )}
       {!trips.length && <p className="hint">{tr('No trips yet. Finish a journey and it will appear here.')}</p>}
       <ul className="trips">
