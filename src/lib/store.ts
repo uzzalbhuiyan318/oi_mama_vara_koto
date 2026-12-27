@@ -26,6 +26,8 @@ export interface ActiveRide {
   from: string
   destination: Place | null
   agreedFare: number | null
+  /** What the app offered, when the rider did not set a vara. Never counted as agreed or paid. */
+  suggestedFare?: number
   startedAt: number
   endedAt: number | null
   track: Track

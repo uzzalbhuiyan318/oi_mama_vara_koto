@@ -26,6 +26,12 @@ export function fareRange(metres: number): Range {
   return { low: meter(metres), high: Math.max(meter(metres), FIRST_KM + NEXT_KM * Math.ceil((metres - 50) / 1000 - 1)) }
 }
 
+/** One amount to offer: halfway between the government rate and what riders usually paid, to the nearest ৳5. */
+export function suggestFare(official: Range, usuallyPaid: number | null): number {
+  const government = (official.low + official.high) / 2
+  return Math.max(SHORT, Math.round((usuallyPaid === null ? government : (government + usuallyPaid) / 2) / 5) * 5)
+}
+
 /** Taka above (+) or below (−) the range, 0 inside it. */
 export const compareFare = (fare: number, r: Range) => (fare > r.high ? fare - r.high : fare < r.low ? fare - r.low : 0)
 

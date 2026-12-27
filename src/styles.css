@@ -183,3 +183,8 @@ dialog::backdrop { background: #14282dcc; }
 .social i { display: grid; place-items: center; width: 48px; height: 48px; border-radius: 14px; font: 700 18px/1 'Baloo Da 2', sans-serif; }
 .check { display: flex; align-items: center; gap: 10px; min-height: 44px; font-weight: 400; }
 .check input { width: 22px; height: 22px; accent-color: var(--teal); }
+
+.agreed .hint { grid-column: 1 / -1; flex-basis: 100%; }
+.field.agreed { display: flex; flex-wrap: wrap; }
+.agreed .money input { font: 700 24px/1 'Baloo Da 2', sans-serif; color: var(--pink); }
+.pick { padding-top: 8px; color: #8c0f38; font-weight: 600; font-size: 15px; }

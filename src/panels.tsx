@@ -3,7 +3,7 @@ import { distanceM, formatDistance, formatDuration, pathLength, taka, takaRange,
 import { PACES, type Controls } from './lib/driver'
 import { compareFare, fareRange, inDhaka, meter, ownRange, RATE_SOURCE, type Range } from './lib/fare'
 import { bnDigits, lang, num, placeText, tr, type Lang } from './lib/i18n'
-import { paidFor, type Community } from './lib/community'
+import { paidFor, type Community, type Paid } from './lib/community'
 import { byMonth, minutesFor, recentOf, share as part, type Places } from './lib/extras'
 import { install, installState, onInstallChange } from './lib/install'
 import { MIN_TRIPS } from './lib/lanes'
@@ -95,6 +95,7 @@ function PlaceSearch({ id, near, onPick, onFocus }: { id: string; near(): LngLat
         {state === 'failed' && <p className="hint">{tr('Search did not answer.')} <button type="button" className="link" onClick={searchNow}>{tr('Search again')}</button> {tr('or tap the map.')}</p>}
         {state === 'done' && !found.length && <p className="hint">{tr('No place found. Try another spelling, or tap the map.')}</p>}
       </div>
+      {found.length > 0 && <p className="pick">{tr('Tap your place to choose it:')}</p>}
       {found.length > 0 && (
         <ul className="results">
           {found.map((p, i) => (
@@ -200,12 +201,23 @@ export function HomePanel(p: {
   pics: Pics; vehicle: VehicleType; onVehicle(v: VehicleType): void
   from: Start | null; onFrom(s: Start | null): void; locating: boolean; onPick(which: 'from' | 'to'): void
   destination: Place | null; onDestination(d: Place | null): void; near(): LngLat
-  agreed: string; onAgreed(s: string): void; busy: boolean
+  suggestion: { fare: number; paid: Paid | null } | null; agreed: string | null; onAgreed(s: string): void; busy: boolean
   onLocate(): void; onStart(): void; onDemo(): void; trips: Trip[]; onHistory(): void; quote: Quote | null; community: Community | null; onLang(l: Lang): void
 }) {
   const [typing, setTyping] = useState(false)
+  const [unpicked, setUnpicked] = useState(false)
+  const submit = (e: FormEvent) => {
+    e.preventDefault()
+    // A name typed but not chosen is not a destination yet. Starting now would lose it.
+    const box = document.querySelector<HTMLInputElement>('#destination')
+    if (!p.destination && box?.value.trim()) {
+      setUnpicked(true)
+      return box.focus()
+    }
+    p.onStart()
+  }
   return (
-    <form onSubmit={(e: FormEvent) => (e.preventDefault(), p.onStart())}>
+    <form onSubmit={submit}>
       <header className="title">
         <h1 lang="bn">ওই মামা, ভাড়া কত?</h1>
         <button type="button" className="lang" lang={lang === 'bn' ? 'en' : 'bn'} onClick={() => p.onLang(lang === 'bn' ? 'en' : 'bn')}>{lang === 'bn' ? 'English' : 'বাংলা'}</button>
@@ -245,10 +257,23 @@ export function HomePanel(p: {
           </p>
         ) : (
           <>
-            <PlaceSearch id="destination" near={p.near} onFocus={() => p.onPick('to')} onPick={(d) => p.onDestination(d)} />
+            {unpicked && <p className="pick" role="alert">{tr('Choose your destination from the list, or tap the map.')}</p>}
+            <PlaceSearch id="destination" near={p.near} onFocus={() => p.onPick('to')} onPick={(d) => (setUnpicked(false), p.onDestination(d))} />
             <PlaceChips places={p.places} onPick={(d) => p.onDestination(d)} onClear={() => p.onPlaces({ recent: [] })} />
           </>
         )}
+      </div>
+      <div className="field agreed">
+        <label htmlFor="agreed">{tr('Agreed vara')} {(!p.suggestion || p.agreed === null) && <small>{tr(p.suggestion ? 'suggested' : 'optional')}</small>}</label>
+        <span className="money">৳<input id="agreed" inputMode="numeric" maxLength={5} placeholder="0" value={p.agreed ?? p.suggestion?.fare ?? ''} onChange={(e) => p.onAgreed(e.target.value.replace(/\D/g, ''))} /></span>
+        {p.suggestion && p.quote?.metres != null && (
+          <p className="hint" role="status">
+            {tr(p.quote.inDhaka ? 'Government vara {t}.' : 'Estimate from the Dhaka government vara {t}.', { t: takaRange(fareRange(p.quote.metres)) })}{' '}
+            {p.suggestion.paid ? tr('Earlier riders usually paid {t} ({n} trips).', { t: taka(p.suggestion.paid.mid), n: p.suggestion.paid.count }) : tr('No earlier riders have shared their vara here yet.')}{' '}
+            {tr('Change it if you agree another vara.')}
+          </p>
+        )}
+      </div>
         {p.destination && (
           <div className="chips">
             {(['home', 'work'] as const).map((k) => {
@@ -258,12 +283,7 @@ export function HomePanel(p: {
             })}
           </div>
         )}
-      </div>
       {p.quote && <VaraGuide quote={p.quote} vehicle={p.vehicle} community={p.community} trips={p.trips} destination={p.destination} />}
-      <div className="field agreed">
-        <label htmlFor="agreed">{tr('Agreed vara')} <small>{tr('optional')}</small></label>
-        <span className="money">৳<input id="agreed" inputMode="numeric" maxLength={5} placeholder="0" value={p.agreed} onChange={(e) => p.onAgreed(e.target.value.replace(/\D/g, ''))} /></span>
-      </div>
       <div className="go">
         <p className="range" role="status">
           {p.quote?.metres != null
@@ -361,7 +381,7 @@ export function RidePanel({ left, onFamily, ride, routeLength, auto, pace, onAut
         {[
           tr('From {p}', { p: inText(placeText(ride.from)) }),
           routeLength && tr('route is about {d}', { d: formatDistance(routeLength) }),
-          ride.agreedFare && tr('agreed vara {t}', { t: taka(ride.agreedFare) }),
+          ride.agreedFare ? tr('agreed vara {t}', { t: taka(ride.agreedFare) }) : ride.suggestedFare && tr('suggested vara {t}', { t: taka(ride.suggestedFare) }),
         ].filter(Boolean).join(', ')}
       </p>
       {ride.demo ? (

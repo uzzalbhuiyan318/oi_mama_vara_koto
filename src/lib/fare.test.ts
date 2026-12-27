@@ -1,6 +1,15 @@
 import { describe, expect, it } from 'vitest'
-import { compareFare, fareRange, inDhaka, meter, ownRange } from './fare'
+import { compareFare, fareRange, inDhaka, meter, ownRange, suggestFare } from './fare'
 import type { Trip } from './store'
+
+describe('suggested fare', () => {
+  it('is the government rate until riders have shared, then halfway to theirs', () => {
+    expect(suggestFare({ low: 38, high: 45 }, null)).toBe(40)
+    expect(suggestFare({ low: 38, high: 45 }, 60)).toBe(50)
+    expect(suggestFare({ low: 20, high: 20 }, null)).toBe(20)
+    expect(suggestFare({ low: 20, high: 20 }, 10)).toBe(20)
+  })
+})
 
 describe('vara guide', () => {
   it('matches the published examples', () => {

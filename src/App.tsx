@@ -1,14 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Driver, GpsFollower, type Controls } from './lib/driver'
 import { distanceM, formatDistance, pathLength, pointAlong, type LngLat, type Place, type VehicleType } from './lib/geo'
-import { inDhaka, roughRoad } from './lib/fare'
+import { fareRange, inDhaka, roughRoad, suggestFare } from './lib/fare'
 import { placeText, setLang, tr, type Lang } from './lib/i18n'
 import { holdScreen, isPhone, locateOnce, watchGps, type GpsProblem } from './lib/location'
 import { findLanes } from './lib/findLanes'
 import { MIN_LANE_M, takeShortcuts, type Lane } from './lib/lanes'
 import { loadPlaces, mapLink, metresLeft, minutesFor, savePlaces, sendText, withRecent, type Places } from './lib/extras'
 import { MOODS, moodNow, type Mood } from './street/mood'
-import type { Community } from './lib/community'
+import { paidFor, type Community } from './lib/community'
 import { findRoute, loadCommunity, loadLanes, placeName, sendLanes, sendReport } from './lib/services'
 import { ring } from './lib/sound'
 import { deleteTrip, keepActive, listTrips, loadActive, saveTrip, type ActiveRide, type Trip } from './lib/store'
@@ -61,7 +61,7 @@ export function App() {
   const [locating, setLocating] = useState(false)
   const [auto, setAuto] = useState(false)
   const [pace, setPace] = useState(3)
-  const [agreed, setAgreed] = useState('')
+  const [agreed, setAgreed] = useState<string | null>(null)
   const [view, setView] = useState<View>('street')
   const [road, setRoad] = useState('')
   const [live, setLive] = useState<ActiveRide | null>(null)
@@ -201,6 +201,9 @@ export function App() {
     }
   }
 
+  const paid = quote?.metres != null && community ? paidFor(community, vehicle, quote.from, quote.to, quote.metres)?.paid ?? null : null
+  const suggestion = quote?.metres != null ? { fare: suggestFare(fareRange(quote.metres), paid?.mid ?? null), paid } : null
+
   async function start(demo: boolean) {
     if (busy) return
     setBusy(true)
@@ -231,8 +234,9 @@ export function App() {
     setBusy(false)
     if (goal && goal !== DEMO_END) setPlaces(withRecent(places, goal))
     const fare = Number(agreed)
+    const offer = goal && quote?.key === quoteKey(begin.at, goal.at) ? suggestion?.fare : undefined
     const r: ActiveRide = {
-      id: crypto.randomUUID(), vehicle, from: begin.name, destination: goal, agreedFare: fare > 0 ? fare : null,
+      id: crypto.randomUUID(), vehicle, from: begin.name, destination: goal, agreedFare: fare > 0 ? fare : null, suggestedFare: agreed === null ? offer : undefined,
       startedAt: Date.now(), endedAt: null, track: newTrack(), demo: onScreen,
     }
     if (!onScreen) keepActive(r)
@@ -351,7 +355,7 @@ export function App() {
     chooseStart(null)
     if (from?.live) void locate()
     setDestination(null)
-    setAgreed('')
+    setAgreed(null)
     setNotice('')
     setTrip(null)
     setScreen('home')
@@ -443,6 +447,7 @@ export function App() {
   useEffect(() => {
     if (screenRef.current !== 'home') return
     map.current?.showRoute([])
+    setAgreed(null) // a vara agreed for another trip means nothing here
     if (!a || !b || distanceM(a, b) < ARRIVED_M) return setQuote(null)
     const key = quoteKey(a, b)
     const base = { key, from: a, to: b, inDhaka: inDhaka(a) && inDhaka(b) }
@@ -556,7 +561,7 @@ export function App() {
           <HomePanel
             pics={pics} vehicle={vehicle} onVehicle={setVehicle} from={from} onFrom={chooseStart} locating={locating}
             onPick={(w) => (pickingRef.current = w)} destination={destination} onDestination={chooseDestination}
-            near={() => from?.at ?? map.current?.center() ?? DHAKA} agreed={agreed} onAgreed={setAgreed} busy={busy}
+            near={() => from?.at ?? map.current?.center() ?? DHAKA} suggestion={suggestion} agreed={agreed} onAgreed={setAgreed} busy={busy}
             onLocate={locate} onStart={() => start(false)} onDemo={() => start(true)}
             trips={trips} quote={quote} community={community} places={places} onPlaces={setPlaces} onLang={(l) => (setLang(l), setLangState(l))} onHistory={() => setScreen('history')}
           />
