@@ -39,7 +39,7 @@ export const BN: Record<string, string> = {
   'It is {d} long and is drawn as a green dashed line. Add it so other riders can use it. Only this lane is sent, not where you started or ended.': 'গলিটা {d} লম্বা, ম্যাপে সবুজ কাটা দাগে দেখানো আছে। যোগ করলে অন্যরাও ব্যবহার করতে পারবেন। শুধু এই গলিটাই যাবে, আপনার শুরু বা শেষের জায়গা যাবে না।',
   'Add to the map': 'ম্যাপে যোগ করুন', 'Thank you! Everyone will see this lane once {n} trips agree.': 'ধন্যবাদ! {n}টি যাত্রায় মিললে সবাই এই গলি দেখতে পাবেন।',
   'Shortcut found by riders: {d} shorter': 'যাত্রীদের পাওয়া শর্টকাট: {d} কম',
-  'rickshaw': 'রিকশা', 'Day': 'দিন', 'Night': 'রাত', 'Rain': 'বৃষ্টি', '{n} min': '{n} মিনিট', 'usually {t}': 'সাধারণত {t}',
+  'rickshaw': 'রিকশা', 'Day': 'দিন', 'Night': 'রাত', 'Cloudy': 'মেঘলা', 'Rain': 'বৃষ্টি', '{n} min': '{n} মিনিট', 'usually {t}': 'সাধারণত {t}',
   'Home': 'বাসা', 'Work': 'অফিস', 'Clear': 'মুছুন', 'Save as Home': 'বাসা হিসেবে রাখুন', 'Save as Work': 'অফিস হিসেবে রাখুন', 'Saved as Home': 'বাসা রাখা হয়েছে', 'Saved as Work': 'অফিস রাখা হয়েছে',
   'Remove your saved and recent places from this phone?': 'এই ফোন থেকে রাখা ও সাম্প্রতিক জায়গাগুলো মুছে দেবেন?',
   'Install as an app': 'অ্যাপ হিসেবে ইনস্টল করুন', 'To keep this as an app: tap Share, then Add to Home Screen.': 'অ্যাপ হিসেবে রাখতে: Share চাপুন, তারপর Add to Home Screen।',

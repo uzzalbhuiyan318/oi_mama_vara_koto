@@ -139,6 +139,7 @@ export class City {
     this.mat = {
       road: std({ map: tex.asphalt(), normalMap: tex.roadBumps(), normalScale: bumps }),
       dust: std({ map: tex.dust(), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 }),
+      puddle: std({ map: tex.puddle(), color: '#6b757b', roughness: 0.04, metalness: 0.35, transparent: true, opacity: 0.88, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3, visible: false }),
       walk: std({ map: tex.slabs() }),
       kerb: std({ map: tex.kerb() }),
       dirt: std({ map: tex.earth(), normalMap: tex.earthBumps(), color: '#e8e2d8' }),
@@ -176,7 +177,14 @@ export class City {
     this.mat.lamp.visible = this.mat.pool.visible = on > 0
     this.mat.pool.color.setScalar(on * 0.42)
     this.mat.road.color.set(wet ? '#9a9ea2' : '#ffffff')
-    if ('roughness' in this.mat.road) this.mat.road.roughness = wet ? 0.28 : 0.92
+    if ('roughness' in this.mat.road) {
+      this.mat.road.roughness = wet ? 0.46 : 0.92
+      if (wet) this.mat.road.color.set('#6c7074') // wet tarmac is dark under its shine
+    }
+    this.mat.puddle.visible = wet
+    this.mat.dust.visible = !wet // rain washes it away
+    // The plain materials of slow phones reflect nothing, so there the water is a faint sheen of sky.
+    if (!('roughness' in (this.mat.puddle as object))) Object.assign(this.mat.puddle, { color: new T.Color('#8d999f'), opacity: 0.42 })
     this.mat.walk.color.set(wet ? '#9a9c9c' : '#ffffff')
     if ('roughness' in this.mat.walk) this.mat.walk.roughness = wet ? 0.45 : 0.92
   }
@@ -375,7 +383,7 @@ export class City {
     const rnd = () => (s = (s * 16807) % 2147483647) / 2147483647
     const put = (m: T.Object3D | null) => m && out.add(m)
 
-    const g = { road: new Geo(), walk: new Geo(), kerb: new Geo(), dirt: new Geo(), dust: new Geo(), home: new Geo(), mark: new Geo(), roof: new Geo(), shop: new Geo(), plaster: new Geo(), brick: new Geo(), glass: new Geo() }
+    const g = { road: new Geo(), walk: new Geo(), kerb: new Geo(), dirt: new Geo(), dust: new Geo(), puddle: new Geo(), home: new Geo(), mark: new Geo(), roof: new Geo(), shop: new Geo(), plaster: new Geo(), brick: new Geo(), glass: new Geo() }
     const roads = cell?.roads ?? []
     const near = this.roadsNear([(cx + 0.5) * CELL, (cz + 0.5) * CELL], CELL * 0.55)
     const buildings = (cell?.buildings ?? []).flatMap((b) => {
@@ -421,6 +429,15 @@ export class City {
         const d = Math.min(1.5, h * 0.55)
         strip(g.dust, i, -h, -h + d, Y.road + 0.015, (_p, l, edge) => [l / 6 + i * 0.37, edge])
         strip(g.dust, i, h - d, h, Y.road + 0.015, (_p, l, edge) => [l / 6 + i * 0.61, 1 - edge])
+      }
+      // Rainwater stands near the edges, where Dhaka's roads dip.
+      if (r.kind !== 'path') {
+        for (const { at, dir } of walk(r.pts, 7, 3)) {
+          const [side, long, wide] = [(rnd() < 0.5 ? -1 : 1) * h * (0.35 + rnd() * 0.4), 0.9 + rnd() * 1.9, 0.45 + rnd() * h * 0.2]
+          if (rnd() > 0.6 || !mine(at)) continue
+          const m = (a: number, b: number) => [at[0] - dir[1] * (side + wide * a) + dir[0] * long * b, Y.road + 0.03, at[1] + dir[0] * (side + wide * a) + dir[1] * long * b]
+          g.puddle.quad([m(-1, -1), m(1, -1), m(1, 1), m(-1, 1)], UP, [[0, 0], [1, 0], [1, 1], [0, 1]])
+        }
       }
       if (r.kind === 'main' || (r.kind === 'mid' && r.width > 8)) {
         const length = r.pts.slice(1).reduce((a, q, i) => a + Math.hypot(q[0] - r.pts[i][0], q[1] - r.pts[i][1]), 0)
@@ -499,6 +516,7 @@ export class City {
     put(g.dirt.mesh(this.mat.dirt))
     put(g.road.mesh(this.mat.road))
     put(g.dust.mesh(this.mat.dust))
+    put(g.puddle.mesh(this.mat.puddle))
     put(g.mark.mesh(this.mat.mark))
     put(g.home.mesh(this.mat.home, 'both'))
     put(g.shop.mesh(this.mat.shop, 'both'))

@@ -28,7 +28,7 @@ npm run build    # output in dist/
 - **Social sharing** (`src/SocialShare.tsx`): Facebook, WhatsApp, X and others open with a link whose card shows the trip (`netlify/functions/trip.mts`; the trip is in the link, nothing is stored). Instagram, TikTok, Snapchat and imo take no posts from websites, so they get the picture.
 - **Everyday help** (`src/lib/extras.ts`): estimated travel time, Home, Work and recent places, monthly totals, splitting a fare. All kept on the phone. During a ride there is a button to call 999.
 - **Live location sharing** (`src/LiveShare.tsx`, `src/Watch.tsx`, `src/lib/live.ts`, `netlify/functions/live.mts`): one Share button during a ride opens WhatsApp, Messenger and the rest with a link. Friends who open it see the vehicle move on the map, with the distance left. The rider's app sends a position every 15 seconds from the moment an app is picked until the journey ends or the rider stops it.
-- **Day, night and rain** in Street view (`src/street/mood.ts`). Night starts by itself at 6 pm Dhaka time.
+- **Day, cloudy, rain and night** in Street view (`src/street/mood.ts`): drifting clouds, and in the rain wet roads, puddles and splashes. The rider picks one; it is not the real weather. Night starts by itself at 6 pm Dhaka time.
 - **Live meter** during the ride, and a comparison with the rate after paying.
 - **Share:** a picture of the trip, made on the device.
 - **বাংলা / English**, and a bell or horn (B key).

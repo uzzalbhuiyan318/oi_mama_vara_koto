@@ -585,7 +585,7 @@ export function App() {
       {alert && <p className="notice" role="status">{alert}</p>}
       {screen === 'ride' && view === 'street' && (
         <>
-          <button className="mood" onClick={changeMood}>{tr({ day: 'Day', night: 'Night', rain: 'Rain' }[mood])}</button>
+          <button className="mood" onClick={changeMood}>{tr({ day: 'Day', cloudy: 'Cloudy', night: 'Night', rain: 'Rain' }[mood])}</button>
           {road && !alert && <p className="road">{road}</p>}
           <a className="credit" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">© OpenStreetMap, OpenMapTiles, OpenFreeMap</a>
         </>

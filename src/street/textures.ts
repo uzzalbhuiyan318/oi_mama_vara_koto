@@ -515,23 +515,57 @@ export const nightSky = () =>
     c.fill()
   }, { repeat: false })
 
-export const rainSky = () =>
-  paint(1024, 256, (c, rnd) => {
-    const g = c.createLinearGradient(0, 0, 0, 256)
-    g.addColorStop(0, '#6d777c')
-    g.addColorStop(1, '#a3abad')
-    c.fillStyle = g
-    c.fillRect(0, 0, 1024, 256)
-    for (let i = 0; i < 90; i++) {
-      const [x, y, r] = [rnd() * 1024, rnd() * 200, 30 + rnd() * 90]
-      for (const wrap of [-1024, 0, 1024]) {
-        const f = c.createRadialGradient(x + wrap, y, 0, x + wrap, y, r)
-        const v = rnd() < 0.5 ? '70,78,84' : '176,184,188'
-        f.addColorStop(0, `rgba(${v},0.2)`)
-        f.addColorStop(1, `rgba(${v},0)`)
-        c.fillStyle = f
-        c.fillRect(x + wrap - r, y - r, r * 2, r * 2)
+/** A flat layer of cloud seen from below, so it crowds together towards the horizon. Thick parts are dark. */
+const cloudSky = (thick: number[], thin: number[], haze: number[], cover: number) =>
+  paint(1024, 256, (c) => {
+    const at = (x: number, y: number) => {
+      const s = Math.sin(x * 127.1 + y * 311.7) * 43758.5453
+      return s - Math.floor(s)
+    }
+    const noise = (x: number, y: number) => {
+      const [i, j] = [Math.floor(x), Math.floor(y)]
+      const [u, v] = [x - i, y - j].map((t) => t * t * (3 - 2 * t))
+      return (at(i, j) * (1 - u) + at(i + 1, j) * u) * (1 - v) + (at(i, j + 1) * (1 - u) + at(i + 1, j + 1) * u) * v
+    }
+    const [w, h] = [512, 128]
+    const small = document.createElement('canvas')
+    small.width = w
+    small.height = h
+    const d = small.getContext('2d')!
+    const img = d.createImageData(w, h)
+    for (let y = 0; y < h; y++) {
+      const up = ((h - y) / h) * (Math.PI / 2)
+      const far = Math.cos(up) / (Math.sin(up) + 0.14)
+      const fade = Math.min(1, Math.max(0, up * 3.2 - 0.12))
+      for (let x = 0; x < w; x++) {
+        const turn = (x / w) * Math.PI * 2
+        const [px, py] = [Math.cos(turn) * far * 1.7 + 40, Math.sin(turn) * far * 1.7 + 40]
+        let [n, size, amp] = [0, 1, 0.5]
+        for (let o = 0; o < 5; o++, size *= 2.1, amp *= 0.5) n += noise(px * size, py * size) * amp
+        const k = Math.min(1, Math.max(0, (n - 0.5) * 2.6 + cover))
+        for (let q = 0; q < 3; q++) img.data[(y * w + x) * 4 + q] = haze[q] + (thin[q] + (thick[q] - thin[q]) * k - haze[q]) * fade
+        img.data[(y * w + x) * 4 + 3] = 255
       }
+    }
+    d.putImageData(img, 0, 0)
+    c.imageSmoothingQuality = 'high'
+    c.drawImage(small, 0, 0, 1024, 256)
+  }, { repeat: false })
+
+export const cloudySky = () => cloudSky([134, 143, 151], [226, 230, 232], [188, 195, 198], 0.42)
+export const rainSky = () => cloudSky([84, 93, 101], [158, 167, 172], [163, 171, 173], 0.6)
+
+/** An uneven patch of standing water. */
+export const puddle = () =>
+  paint(128, 128, (c, rnd) => {
+    c.clearRect(0, 0, 128, 128)
+    c.filter = 'blur(3px)'
+    c.fillStyle = '#ffffff'
+    for (let i = 0; i < 16; i++) {
+      const [a, r] = [rnd() * 7, rnd() * 34]
+      c.beginPath()
+      c.ellipse(64 + Math.cos(a) * r, 64 + Math.sin(a) * r, 9 + rnd() * 15, 7 + rnd() * 11, rnd() * 3, 0, 7)
+      c.fill()
     }
   }, { repeat: false })
 

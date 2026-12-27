@@ -28,6 +28,8 @@ export class StreetView {
   private drawn = false
   private plain = false
   private env: T.WebGLRenderTarget | null = null
+  private splash: T.InstancedMesh | null = null
+  private drops: { x: number; z: number; age: number }[] = []
   private rain: T.LineSegments | null = null
   private mood: Mood = 'day'
   private city = new City()
@@ -101,7 +103,7 @@ export class StreetView {
   setMood(m: Mood) {
     this.mood = m
     const l = LOOK[m]
-    this.dome.material.map = this.skies[m] ??= m === 'day' ? tex.sky(() => this.mood === 'day' && !this.dead && this.reflect()) : m === 'night' ? tex.nightSky() : tex.rainSky()
+    this.dome.material.map = this.skies[m] ??= m === 'day' ? tex.sky(() => this.mood === 'day' && !this.dead && this.reflect()) : { cloudy: tex.cloudySky, rain: tex.rainSky, night: tex.nightSky }[m]()
     this.dome.material.needsUpdate = true
     Object.assign(this.scene.fog as T.Fog, { near: l.near, far: l.far }).color.set(l.haze)
     this.fill.color.set(l.sky)
@@ -117,6 +119,9 @@ export class StreetView {
     this.city.light(l.lamps, m === 'rain')
     if (m === 'rain' && !this.rain) this.scene.add((this.rain = this.makeRain()))
     if (this.rain) this.rain.visible = m === 'rain'
+    if (m === 'rain' && !this.splash) this.scene.add((this.splash = this.makeSplash()))
+    if (this.splash) this.splash.visible = m === 'rain'
+    if (m === 'day' || m === 'night') this.dome.rotation.y = 0 // the sun and moon stay in their place
   }
 
   /** The sky lights the street from every side and shows in glass, paint and wet roads. */
@@ -141,7 +146,7 @@ export class StreetView {
     const pos: number[] = []
     for (let i = 0; i < 900; i++) {
       const [x, y, z] = [(Math.random() - 0.5) * 36, Math.random() * 16, (Math.random() - 0.5) * 36]
-      pos.push(x, y, z, x + 0.05, y + 0.65, z)
+      pos.push(x, y, z, x + 0.13, y + 0.75, z + 0.04) // a little wind
     }
     const g = new T.BufferGeometry().setAttribute('position', new T.Float32BufferAttribute(pos, 3))
     const r = new T.LineSegments(g, new T.LineBasicMaterial({ color: '#eaf3f6', transparent: true, opacity: 0.42, fog: false, depthWrite: false }))
@@ -160,6 +165,26 @@ export class StreetView {
     }
     p.needsUpdate = true
     this.rain!.position.set(this.camera.position.x, 0, this.camera.position.z)
+
+    const m = new T.Matrix4()
+    this.drops.forEach((d, i) => {
+      d.age += dt / 0.4
+      if (d.age >= 1) {
+        const [a, r] = [Math.random() * Math.PI * 2, 1.5 + Math.random() * 11]
+        Object.assign(d, { x: this.at![0] + Math.cos(a) * r, z: this.at![1] + Math.sin(a) * r, age: Math.random() * 0.3 })
+      }
+      const s = 0.02 + d.age * 0.1
+      this.splash!.setMatrixAt(i, m.makeScale(s, 1, s).setPosition(d.x, 0.14, d.z))
+    })
+    this.splash!.instanceMatrix.needsUpdate = true
+  }
+
+  /** Rings where drops hit the ground around the vehicle. */
+  private makeSplash() {
+    this.drops = Array.from({ length: 150 }, () => ({ x: 0, z: 0, age: 1 + Math.random() }))
+    const s = new T.InstancedMesh(new T.RingGeometry(0.72, 1, 12).rotateX(-Math.PI / 2), new T.MeshBasicMaterial({ color: '#e6eef1', transparent: true, opacity: 0.24, depthWrite: false }), this.drops.length)
+    s.frustumCulled = false
+    return s
   }
 
   /** Drag sideways to look around; the camera returns behind the vehicle on release. */
@@ -324,6 +349,7 @@ export class StreetView {
     const ahead = yaw - this.bend * 0.35
     this.camera.lookAt(mx - Math.sin(ahead) * 9, 1.5, mz - Math.cos(ahead) * 9)
     if (this.mood === 'rain') this.fall(dt)
+    if (this.mood === 'rain' || this.mood === 'cloudy') this.dome.rotation.y += dt * 0.006 // clouds drift
     this.dome.position.set(this.camera.position.x, 0, this.camera.position.z)
     // In whole repeats of its picture, so the earth stays put while the plane follows.
     this.ground.position.set(Math.round(p[0] / 6) * 6, -0.1, Math.round(p[1] / 6) * 6)
@@ -388,6 +414,8 @@ export class StreetView {
     }
     for (const t of Object.values(this.skies)) t.dispose()
     this.env?.dispose()
+    this.splash?.geometry.dispose()
+    this.splash?.dispose()
     this.rain?.geometry.dispose()
     this.renderer.dispose()
     this.renderer.forceContextLoss()
