@@ -52,7 +52,11 @@ export function Watch({ id }: { id: string }) {
       }
       if (a.state === 'ended') {
         over = true
-        m?.endRide(trail)
+        trail = []
+        // Nothing of the ride stays on this page either: back to a map of the whole city.
+        m?.clear()
+        m?.fit([[90.33, 23.69], [90.46, 23.88]])
+        setRide(null)
       }
       if (a.state === 'missing') over = true
       setState(a.state)
