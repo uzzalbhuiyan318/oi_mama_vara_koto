@@ -44,7 +44,9 @@ h1 { font: 700 26px/1.15 'Baloo Da 2', 'Hind Siliguri', sans-serif; overflow-wra
 .link { flex: none; color: var(--teal); font-weight: 600; padding: 0 4px; }
 .main { width: 100%; min-height: 54px; background: var(--pink); color: #fff; font: 600 19px/1 'Baloo Da 2', sans-serif; border-radius: 12px; }
 .main:active { background: #a9103f; }
-.go { position: sticky; bottom: 0; z-index: 1; box-shadow: 0 10px 0 8px #fff; }
+.go { position: sticky; bottom: 0; z-index: 1; display: grid; gap: 8px; padding-top: 8px; background: #fff; box-shadow: 0 10px 0 8px #fff; }
+.range { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-weight: 600; }
+.range .hint { font-weight: 400; }
 .quiet { width: 100%; font-weight: 600; color: var(--teal); }
 
 .vehicles { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
@@ -175,3 +177,9 @@ dialog::backdrop { background: #14282dcc; }
 .months th:first-child { text-align: left; }
 .months thead th { font-weight: 400; font-size: 14px; color: var(--soft); }
 .months td:last-child { font-weight: 600; }
+
+.social ul { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px 4px; }
+.social li > * { display: grid; justify-items: center; gap: 4px; width: 100%; color: inherit; font-size: 14px; text-decoration: none; }
+.social i { display: grid; place-items: center; width: 48px; height: 48px; border-radius: 14px; font: 700 18px/1 'Baloo Da 2', sans-serif; }
+.check { display: flex; align-items: center; gap: 10px; min-height: 44px; font-weight: 400; }
+.check input { width: 22px; height: 22px; accent-color: var(--teal); }

@@ -1,13 +1,13 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react'
 import { distanceM, formatDistance, formatDuration, pathLength, taka, takaRange, type LngLat, type Place, type VehicleType } from './lib/geo'
 import { PACES, type Controls } from './lib/driver'
-import { compareFare, fareRange, inDhaka, meter, ownRange, RATE_SOURCE } from './lib/fare'
+import { compareFare, fareRange, inDhaka, meter, ownRange, RATE_SOURCE, type Range } from './lib/fare'
 import { bnDigits, lang, num, placeText, tr, type Lang } from './lib/i18n'
 import { paidFor, type Community } from './lib/community'
 import { byMonth, minutesFor, recentOf, share as part, type Places } from './lib/extras'
 import { install, installState, onInstallChange } from './lib/install'
 import { MIN_TRIPS } from './lib/lanes'
-import { shareTrip } from './lib/shareCard'
+import { SocialShare } from './SocialShare'
 import { reportOf, searchPlaces, searchPlacesBackup } from './lib/services'
 import type { Quote, Start } from './App'
 import type { ActiveRide, Trip } from './lib/store'
@@ -137,12 +137,11 @@ function VaraGuide({ quote, vehicle, trips, destination, community }: { communit
           <h2>{tr('Vara koto?')}</h2>
           <small>{quote.rough ? tr('about {d}', { d: far }) : tr('{d} by road', { d: far })}, {tr('usually {t}', { t: minutes(quote.metres, vehicle) })}</small>
         </div>
-        {official && <strong className="price">{takaRange(official)}</strong>}
       </div>
       <p className="hint">
         {official
           ? <><a href={RATE_SOURCE} target="_blank" rel="noreferrer">{tr('Government e-rickshaw rate for Dhaka')}</a>{lang === 'bn' ? '।' : '.'} {tr(vehicle === 'rickshaw' ? 'Pedal rickshaws have no fixed rate. Use this to compare.' : 'Announced 23 December 2026')}</>
-          : tr('The government rate covers Dhaka city only.')}
+          : tr('An estimate from the Dhaka government rate. Vara here may be different.')}
       </p>
       {quote.saved > 0 && <p className="others"><strong>{tr('Shortcut found by riders: {d} shorter', { d: formatDistance(quote.saved) })}</strong></p>}
       {others && (
@@ -265,7 +264,14 @@ export function HomePanel(p: {
         <label htmlFor="agreed">{tr('Agreed vara')} <small>{tr('optional')}</small></label>
         <span className="money">৳<input id="agreed" inputMode="numeric" maxLength={5} placeholder="0" value={p.agreed} onChange={(e) => p.onAgreed(e.target.value.replace(/\D/g, ''))} /></span>
       </div>
-      <button className="main go" disabled={p.busy}>{tr(p.busy ? 'Getting ready…' : 'Start journey')}</button>
+      <div className="go">
+        <p className="range" role="status">
+          {p.quote?.metres != null
+            ? <><span>{tr('Vara range')}</span><strong className="price">{takaRange(fareRange(p.quote.metres))}</strong></>
+            : <span className="hint">{tr(p.quote ? 'Working out the vara…' : 'Choose your start point and destination to see the vara range.')}</span>}
+        </p>
+        <button className="main" disabled={p.busy}>{tr(p.busy ? 'Getting ready…' : 'Start journey')}</button>
+      </div>
       <div className="row">
         <button type="button" className="quiet" disabled={p.busy} onClick={p.onDemo}>{tr('Try a demo ride')}</button>
         {p.trips.length > 0 && <button type="button" className="quiet" onClick={p.onHistory}>{tr('My trips')} ({num(p.trips.length)})</button>}
@@ -375,14 +381,19 @@ export function RidePanel({ left, onFamily, ride, routeLength, auto, pace, onAut
   )
 }
 
-const QUICK = [20, 30, 40, 50, 60, 80, 100, 150]
+const QUICK = [20, 30, 40, 50, 60, 80, 100, 150, 200, 250, 300, 400, 500]
+/** Eight amounts to tap, around what this ride should cost. */
+const quickFor = ({ low, high }: Range) =>
+  [...new Set([low, high, ...QUICK])].sort((a, b) => Math.abs(a - (low + high) / 2) - Math.abs(b - (low + high) / 2)).slice(0, 8).sort((a, b) => a - b)
 
-export function FarePanel({ ride, arrived, onSave, onBack, onDiscard }: {
-  ride: ActiveRide; arrived: boolean; onSave(fare: number): Promise<void>; onBack: (() => void) | null; onDiscard(): void
+export function FarePanel({ community, ride, arrived, onSave, onBack, onDiscard }: {
+  community: Community | null; ride: ActiveRide; arrived: boolean; onSave(fare: number): Promise<void>; onBack: (() => void) | null; onDiscard(): void
 }) {
   const [fare, setFare] = useState(ride.agreedFare ? String(ride.agreedFare) : '')
   const [saving, setSaving] = useState(false)
-  const metered = ride.track.distance >= 100 && inDhaka(ride.track.path[0])
+  const { path, distance } = ride.track
+  const range = fareRange(distance)
+  const others = community && path.length > 1 ? paidFor(community, ride.vehicle, path[0], path[path.length - 1], distance) : null
   const verdict = verdictOf(Number(fare), ride.track.distance, ride.track.path[0])
   const submit = async (e: FormEvent) => {
     e.preventDefault()
@@ -397,12 +408,20 @@ export function FarePanel({ ride, arrived, onSave, onBack, onDiscard }: {
         <h1>{tr(arrived ? 'You have arrived' : 'Journey ended')}</h1>
       </header>
       <p className="hint">{tr('{d} in {t}', { d: formatDistance(ride.track.distance), t: formatDuration((ride.endedAt ?? 0) - ride.startedAt) })}</p>
+      <section className="guide">
+        <div className="row">
+          <h2>{tr('Vara range for this ride')}</h2>
+          <strong className="price">{takaRange(range)}</strong>
+        </div>
+        <p className="hint">{tr(path[0] && inDhaka(path[0]) ? 'From the Dhaka government e-rickshaw rate.' : 'An estimate from the Dhaka government rate. Vara here may be different.')}</p>
+        {others && <p><strong>{tr(others.same === 'areas' ? 'People paid {t} between these areas' : 'People paid {t} for this distance', { t: takaRange(others.paid) })}</strong></p>}
+      </section>
       <label htmlFor="fare" className="ask">{tr('How much vara did you pay?')}</label>
       <span className="money big">৳<input id="fare" inputMode="numeric" maxLength={5} placeholder="0" value={fare} onChange={(e) => setFare(e.target.value.replace(/\D/g, ''))} /></span>
       <div className="quick">
-        {QUICK.map((n) => <button type="button" key={n} aria-pressed={fare === String(n)} onClick={() => setFare(String(n))}>{taka(n)}</button>)}
+        {quickFor(range).map((n) => <button type="button" key={n} aria-pressed={fare === String(n)} onClick={() => setFare(String(n))}>{taka(n)}</button>)}
       </div>
-      {metered && <p className="hint" role="status">{verdict?.text ?? tr('Government e-rickshaw rate: {t}', { t: takaRange(fareRange(ride.track.distance)) })}</p>}
+      {verdict && <p className={`verdict ${verdict.diff > 0 ? 'over' : ''}`} role="status">{verdict.text}</p>}
       <button className="main" disabled={saving || !Number(fare)}>{tr('Save vara')}</button>
       <div className="row">
         {onBack && <button type="button" className="quiet" onClick={onBack}>{tr('Keep riding')}</button>}
@@ -465,12 +484,6 @@ function Split({ fare }: { fare: number }) {
 
 export function SummaryPanel({ trip, pic, onNew, onHistory, onDelete, onTell, onAddLanes }: { onAddLanes(): Promise<boolean>; onTell(): Promise<boolean>; trip: Trip; pic?: string; onNew(): void; onHistory(): void; onDelete(): void }) {
   const verdict = verdictOf(trip.fare, trip.distance, trip.path[0])
-  const [sharing, setSharing] = useState('')
-  const share = async () => {
-    setSharing('Making the picture…')
-    const done = await shareTrip(trip, pic, verdict?.text ?? '').catch(() => null)
-    setSharing(done === 'shared' ? '' : done ? 'The picture was saved to your downloads.' : 'The picture could not be made on this device.')
-  }
   // Under 100 m a per-kilometre price says nothing useful.
   const perKm = trip.distance >= 100 ? taka(trip.fare / (trip.distance / 1000)) : '–'
   return (
@@ -496,8 +509,7 @@ export function SummaryPanel({ trip, pic, onNew, onHistory, onDelete, onTell, on
       <Split fare={trip.fare} />
       <NewLane trip={trip} onAdd={onAddLanes} />
       <TellOthers trip={trip} onTell={onTell} />
-      <button className="main" disabled={sharing === 'Making the picture…'} onClick={share}>{tr('Share')}</button>
-      {sharing && <p className="hint" role="status">{tr(sharing)}</p>}
+      <SocialShare trip={trip} pic={pic} verdict={verdict?.text ?? ''} />
       <button className="second" onClick={onNew}>{tr('New journey')}</button>
       <div className="row">
         <button className="quiet" onClick={onHistory}>{tr('My trips')}</button>

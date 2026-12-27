@@ -1,8 +1,8 @@
 import { formatDistance, formatDuration, taka, type LngLat } from './geo'
 import { placeText, tr } from './i18n'
 import type { Trip } from './store'
+import { SITE } from './tripLink'
 
-export const SITE = 'oi-mama-vara-koto.netlify.app'
 const [W, H] = [1080, 1350]
 
 function drawPath(c: CanvasRenderingContext2D, path: LngLat[], x: number, y: number, w: number, h: number) {
@@ -33,7 +33,7 @@ function drawPath(c: CanvasRenderingContext2D, path: LngLat[], x: number, y: num
 }
 
 /** A picture of the trip, ready for Facebook, WhatsApp or Messenger. */
-export async function shareCard(trip: Trip, pic: string | undefined, verdict: string): Promise<Blob> {
+async function shareCard(trip: Trip, pic: string | undefined, verdict: string, names: boolean): Promise<Blob> {
   const canvas = document.createElement('canvas')
   canvas.width = W
   canvas.height = H
@@ -70,35 +70,38 @@ export async function shareCard(trip: Trip, pic: string | undefined, verdict: st
   if (trip.path.length > 1) drawPath(c, trip.path, 110, 540, W - 220, 300)
   c.fillStyle = '#fff'
   c.fillRect(0, 900, W, H - 900)
-  for (const [y, color, s] of [[975, '#0b6e6e', placeText(trip.from)], [1045, '#d31a54', placeText(trip.to)]] as const) {
+  if (names) for (const [y, color, s] of [[975, '#0b6e6e', placeText(trip.from)], [1045, '#d31a54', placeText(trip.to)]] as const) {
     c.fillStyle = color
     c.beginPath()
     c.arc(88, y - 14, 14, 0, 7)
     c.fill()
     text(s, 124, y, `600 44px ${body}`, '#14282d', W - 196)
   }
-  text(`${formatDistance(trip.distance)}   ${formatDuration(trip.durationMs)}`, 72, 1140, `700 58px ${title}`, '#14282d')
-  if (verdict) text(verdict, 72, 1205, `600 38px ${body}`, '#0b6e6e')
+  text(`${formatDistance(trip.distance)}   ${formatDuration(trip.durationMs)}`, 72, names ? 1140 : 1040, `700 58px ${title}`, '#14282d')
+  if (verdict) text(verdict, 72, names ? 1205 : 1110, `600 38px ${body}`, '#0b6e6e')
   text(SITE, 72, 1296, `600 36px ${body}`, '#506268')
   return new Promise((ok, fail) => canvas.toBlob((b) => (b ? ok(b) : fail(new Error('no picture'))), 'image/png'))
 }
 
-/** Opens the phone's share menu, or saves the picture where there is none. */
-export async function shareTrip(trip: Trip, pic: string | undefined, verdict: string): Promise<'shared' | 'saved'> {
-  const file = new File([await shareCard(trip, pic, verdict)], 'oi-mama-vara-koto.png', { type: 'image/png' })
-  const data = { files: [file], text: `ওই মামা, ভাড়া কত? https://${SITE}` }
-  if (navigator.canShare?.(data)) {
-    try {
-      await navigator.share(data)
-      return 'shared'
-    } catch (e) {
-      if ((e as Error).name === 'AbortError') return 'shared' // closed by the rider
-    }
+export const tripPicture = async (trip: Trip, pic: string | undefined, verdict: string, names: boolean) =>
+  new File([await shareCard(trip, pic, verdict, names)], 'oi-mama-vara-koto.png', { type: 'image/png' })
+
+/** Opens the phone's share menu, where the rider picks the app. */
+export async function sharePicture(file: File, text: string): Promise<'shared' | 'cancelled' | 'unsupported'> {
+  const data = { files: [file], text }
+  if (!navigator.canShare?.(data)) return 'unsupported'
+  try {
+    await navigator.share(data)
+    return 'shared'
+  } catch (e) {
+    return (e as Error).name === 'AbortError' ? 'cancelled' : 'unsupported'
   }
+}
+
+export function savePicture(file: File) {
   const a = document.createElement('a')
   a.href = URL.createObjectURL(file)
   a.download = file.name
   a.click()
   setTimeout(() => URL.revokeObjectURL(a.href), 10_000)
-  return 'saved'
 }

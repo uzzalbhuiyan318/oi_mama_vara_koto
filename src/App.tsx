@@ -563,7 +563,7 @@ export function App() {
         )}
         {screen === 'ride' && live && <RidePanel ride={live} left={left} onFamily={tellFamily} routeLength={routeLength} auto={auto} pace={pace} onAuto={toggleAuto} onPace={changePace} onScreen={driveOnScreen} onEnd={() => finish(false)} />}
         {screen === 'fare' && live && (
-          <FarePanel ride={live} arrived={arrived} onSave={save} onBack={live.demo ? null : backToRide} onDiscard={home} />
+          <FarePanel community={community} ride={live} arrived={arrived} onSave={save} onBack={live.demo ? null : backToRide} onDiscard={home} />
         )}
         {screen === 'summary' && trip && (
           <SummaryPanel key={trip.id} onTell={() => tellOthers(trip)} onAddLanes={() => addLanes(trip)} trip={trip} pic={pics?.[trip.vehicle]} onNew={home} onHistory={() => setScreen('history')} onDelete={() => removeTrip(trip)} />
