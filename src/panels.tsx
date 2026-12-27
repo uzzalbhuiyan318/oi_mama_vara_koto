@@ -90,11 +90,15 @@ function PlaceSearch({ id, near, onPick, onFocus }: { id: string; near(): LngLat
 
   return (
     <div className="search">
-      <input id={id} onFocus={onFocus} type="search" enterKeyHint="search" onKeyDown={onEnter} placeholder={tr('Search, or tap the map')} autoComplete="off" value={q} onChange={(e) => setQ(e.target.value)} />
+      <input id={id} onFocus={onFocus} type="search" enterKeyHint="search" onKeyDown={onEnter} placeholder={tr('Name or Google Maps link')} autoComplete="off" value={q} onChange={(e) => setQ(e.target.value)} />
       <div aria-live="polite">
         {state === 'busy' && <p className="hint">{tr('Searching…')}</p>}
         {state === 'failed' && <p className="hint">{tr('Search is not responding.')} <button type="button" className="link" onClick={searchNow}>{tr('Search again')}</button> {tr('or tap the map.')}</p>}
-        {state === 'done' && !found.length && <p className="hint">{tr('No place found. Try another spelling, or tap the map.')}</p>}
+        {state === 'done' && !found.length && (
+          <p className="hint">
+            {tr('Not in the list. You can start anyway, or')} <a className="link" target="_blank" rel="noreferrer" href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(q.trim())}`}>{tr('find it in Google Maps')}</a>{tr(', then paste its Share link here.')}
+          </p>
+        )}
       </div>
       {found.length > 0 && <p className="pick">{tr('Tap your place to choose it:')}</p>}
       {found.length > 0 && (
@@ -203,19 +207,13 @@ export function HomePanel(p: {
   from: Start | null; onFrom(s: Start | null): void; locating: boolean; onPick(which: 'from' | 'to'): void
   destination: Place | null; onDestination(d: Place | null): void; near(): LngLat
   suggestion: { fare: number; paid: Paid | null } | null; agreed: string | null; onAgreed(s: string): void; busy: boolean
-  onLocate(): void; onStart(): void; onDemo(): void; trips: Trip[]; onHistory(): void; quote: Quote | null; community: Community | null; onLang(l: Lang): void
+  onLocate(): void; onStart(typed: { from: string; to: string }): void; onDemo(): void; trips: Trip[]; onHistory(): void; quote: Quote | null; community: Community | null; onLang(l: Lang): void
 }) {
   const [typing, setTyping] = useState(false)
-  const [unpicked, setUnpicked] = useState(false)
   const submit = (e: FormEvent) => {
     e.preventDefault()
-    // A name typed but not chosen is not a destination yet. Starting now would lose it.
-    const box = document.querySelector<HTMLInputElement>('#destination')
-    if (!p.destination && box?.value.trim()) {
-      setUnpicked(true)
-      return box.focus()
-    }
-    p.onStart()
+    const typed = (id: string) => document.querySelector<HTMLInputElement>(id)?.value.trim() ?? ''
+    p.onStart({ from: p.from ? '' : typed('#from'), to: p.destination ? '' : typed('#destination') })
   }
   return (
     <form onSubmit={submit}>
@@ -258,8 +256,7 @@ export function HomePanel(p: {
           </p>
         ) : (
           <>
-            {unpicked && <p className="pick" role="alert">{tr('Choose your destination from the list, or tap the map.')}</p>}
-            <PlaceSearch id="destination" near={p.near} onFocus={() => p.onPick('to')} onPick={(d) => (setUnpicked(false), p.onDestination(d))} />
+            <PlaceSearch id="destination" near={p.near} onFocus={() => p.onPick('to')} onPick={(d) => p.onDestination(d)} />
             <PlaceChips places={p.places} onPick={(d) => p.onDestination(d)} onClear={() => p.onPlaces({ recent: [] })} />
           </>
         )}
@@ -341,14 +338,16 @@ export function RidePanel({ left, sharing, onShare, onStopShare, ride, routeLeng
     return () => clearInterval(t)
   }, [])
   const { track, destination } = ride
-  const metered = !!track.path[0] && inDhaka(track.path[0])
+  // Without a known destination the vara simply grows with the distance.
+  const metered = !!track.path[0] && (!destination || inDhaka(track.path[0]))
+  const goal = destination?.name ?? ride.goal
   const elapsed = (ride.demo ? (track.last?.t ?? ride.startedAt) : now) - ride.startedAt
   const straight = destination && track.last ? distanceM(track.last.at, destination.at) : null
   const progress = straight === null ? null : track.distance / (track.distance + (left ?? straight) || 1)
   return (
     <section>
       <header className="title">
-        <h1>{destination ? tr('To {p}', { p: inText(placeText(destination.name)) }) : tr('On the way')}</h1>
+        <h1>{goal ? tr('To {p}', { p: inText(placeText(goal)) }) : tr('On the way')}</h1>
         <p className="tag">{tr(ride.demo ? 'On screen' : 'Live GPS')}</p>
       </header>
       {progress !== null && (
@@ -387,25 +386,44 @@ export function RidePanel({ left, sharing, onShare, onStopShare, ride, routeLeng
   )
 }
 
+/** Remembers a rider who does not want to share varas. */
+const tellOff = {
+  get: () => {
+    try {
+      return localStorage.getItem('vara-koto-tell') === 'no'
+    } catch {
+      return false
+    }
+  },
+  set: (off: boolean) => {
+    try {
+      localStorage.setItem('vara-koto-tell', off ? 'no' : 'yes')
+    } catch {
+      // only for this ride
+    }
+  },
+}
 const QUICK = [20, 30, 40, 50, 60, 80, 100, 150, 200, 250, 300, 400, 500]
 /** Eight amounts to tap, around what this ride should cost. */
 const quickFor = ({ low, high }: Range) =>
   [...new Set([low, high, ...QUICK])].sort((a, b) => Math.abs(a - (low + high) / 2) - Math.abs(b - (low + high) / 2)).slice(0, 8).sort((a, b) => a - b)
 
 export function FarePanel({ community, ride, arrived, onSave, onBack, onDiscard }: {
-  community: Community | null; ride: ActiveRide; arrived: boolean; onSave(fare: number): Promise<void>; onBack: (() => void) | null; onDiscard(): void
+  community: Community | null; ride: ActiveRide; arrived: boolean; onSave(fare: number, share: boolean): Promise<void>; onBack: (() => void) | null; onDiscard(): void
 }) {
   const [fare, setFare] = useState(ride.agreedFare ? String(ride.agreedFare) : '')
   const [saving, setSaving] = useState(false)
+  const [share, setShare] = useState(() => !tellOff.get())
   const { path, distance } = ride.track
   const range = fareRange(distance)
   const others = community && path.length > 1 ? paidFor(community, ride.vehicle, path[0], path[path.length - 1], distance) : null
   const verdict = verdictOf(Number(fare), ride.track.distance, ride.track.path[0])
+  const canShare = !ride.demo && path.length > 1 && distance >= 200
   const submit = async (e: FormEvent) => {
     e.preventDefault()
     if (saving || !Number(fare)) return
     setSaving(true)
-    await onSave(Number(fare))
+    await onSave(Number(fare), canShare && share)
     setSaving(false)
   }
   return (
@@ -428,6 +446,12 @@ export function FarePanel({ community, ride, arrived, onSave, onBack, onDiscard 
         {quickFor(range).map((n) => <button type="button" key={n} aria-pressed={fare === String(n)} onClick={() => setFare(String(n))}>{taka(n)}</button>)}
       </div>
       {verdict && <p className={`verdict ${verdict.diff > 0 ? 'over' : ''}`} role="status">{verdict.text}</p>}
+      {canShare && (
+        <label className="tick">
+          <input type="checkbox" checked={share} onChange={(e) => (setShare(e.target.checked), tellOff.set(!e.target.checked))} />
+          <span>{tr('Add it to the average vara for other riders')}<small>{tr('Only the area, distance, vehicle and month are sent, never your name or exact place.')}</small></span>
+        </label>
+      )}
       <button className="main" disabled={saving || !Number(fare)}>{tr('Save vara')}</button>
       <div className="row">
         {onBack && <button type="button" className="quiet" onClick={onBack}>{tr('Keep riding')}</button>}
@@ -446,7 +470,7 @@ const when = (t: number) => {
   return `${d.toLocaleDateString('bn-BD', { day: 'numeric', month: 'long' })}, ${PART[[4, 6, 12, 15, 18, 20].filter((x) => h >= x).length]} ${bnDigits(`${h % 12 || 12}:${String(d.getMinutes()).padStart(2, '0')}`)}`
 }
 
-/** Sharing a fare is always the rider's own choice, one trip at a time. */
+/** For a vara that was not shared when it was saved. */
 function TellOthers({ trip, onTell }: { trip: Trip; onTell(): Promise<boolean> }) {
   const [state, setState] = useState<'ask' | 'busy' | 'failed'>('ask')
   if (!reportOf(trip)) return null

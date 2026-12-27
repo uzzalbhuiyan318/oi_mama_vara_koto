@@ -15,11 +15,14 @@ function add(g: T.Object3D, geo: T.BufferGeometry, m: T.Material, x: number, y: 
   return mesh
 }
 const box = (w: number, h: number, d: number) => new T.BoxGeometry(w, h, d)
-const ball = (r: number) => new T.SphereGeometry(r, 16, 12)
+/** Background vehicles are small on the screen, so they are built with fewer corners. */
+let fine = true
+const cut = (n: number) => (fine ? n : Math.max(4, Math.round(n * 0.45)))
+const ball = (r: number) => new T.SphereGeometry(r, cut(16), cut(12))
 
 function tube(g: T.Object3D, a: number[], b: number[], r: number, m: T.Material) {
   const [p, q] = [new T.Vector3(...a), new T.Vector3(...b)]
-  const mesh = new T.Mesh(new T.CylinderGeometry(r, r, p.distanceTo(q), 8), m)
+  const mesh = new T.Mesh(new T.CylinderGeometry(r, r, p.distanceTo(q), cut(8)), m)
   mesh.position.copy(p).add(q).multiplyScalar(0.5)
   mesh.quaternion.setFromUnitVectors(new T.Vector3(0, 1, 0), q.sub(p).normalize())
   g.add(mesh)
@@ -30,7 +33,7 @@ function wheel(g: T.Object3D, r: number, thick: number, x: number, z: number, sp
   w.name = 'wheel'
   w.userData.r = r
   w.position.set(x, y, z)
-  add(w, new T.TorusGeometry(r - thick, thick, 8, 28), mat(DARK), 0, 0, 0, 0, Math.PI / 2)
+  add(w, new T.TorusGeometry(r - thick, thick, cut(8), cut(28)), mat(DARK), 0, 0, 0, 0, Math.PI / 2)
   add(w, new T.CylinderGeometry(thick * 1.4, thick * 1.4, thick * 3, 10), mat(YELLOW), 0, 0, 0, 0, 0, Math.PI / 2)
   for (let i = 0; i < spokes; i++) add(w, box(0.02, (r - thick) * 2, spokes > 4 ? 0.018 : 0.07), mat(STEEL), 0, 0, 0, (i * Math.PI) / spokes)
   g.add(w)
@@ -47,7 +50,7 @@ function steering(g: T.Object3D, y: number, z: number, axis: T.Vector3) {
 }
 
 function person(g: T.Object3D, x: number, seat: number, z: number, shirt: string, legs: string, hands?: number[]) {
-  add(g, new T.CapsuleGeometry(0.15, 0.32, 6, 12), mat(shirt), x, seat + 0.3, z)
+  add(g, new T.CapsuleGeometry(0.15, 0.32, cut(6), cut(12)), mat(shirt), x, seat + 0.3, z)
   add(g, ball(0.125), mat(SKIN), x, seat + 0.74, z)
   add(g, ball(0.13), mat('#17120f'), x, seat + 0.79, z + 0.02).scale.set(1, 0.75, 1)
   for (const s of [-1, 1]) {
@@ -136,7 +139,12 @@ function tesla(): T.Group {
   return g
 }
 
-export const buildVehicle = (type: VehicleType) => (type === 'rickshaw' ? rickshaw() : tesla())
+export function buildVehicle(type: VehicleType, detail = true) {
+  fine = detail
+  const g = type === 'rickshaw' ? rickshaw() : tesla()
+  fine = true
+  return g
+}
 
 const REAR_AXLE = { rickshaw: 0.55, tesla: 0.75 }
 const ease = (dt: number, seconds: number) => 1 - Math.exp(-dt / seconds)

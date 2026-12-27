@@ -28,6 +28,9 @@ npm run build    # output in dist/
 - **Social sharing** (`src/SocialShare.tsx`): Facebook, WhatsApp, X and others open with a link whose card shows the trip (`netlify/functions/trip.mts`; the trip is in the link, nothing is stored). Instagram, TikTok, Snapchat and imo take no posts from websites, so they get the picture.
 - **Everyday help** (`src/lib/extras.ts`): estimated travel time, Home, Work and recent places, monthly totals, splitting a fare. All kept on the phone. During a ride there is a button to call 999.
 - **Live location sharing** (`src/LiveShare.tsx`, `src/Watch.tsx`, `src/lib/live.ts`, `netlify/functions/live.mts`): one Share button during a ride opens WhatsApp, Messenger and the rest with a link. Friends who open it see the vehicle move on the map, with the distance left. The rider's app sends a position every 15 seconds from the moment an app is picked until the journey ends or the rider stops it.
+- **Start anyway** (`src/lib/findPlace.ts`, `netlify/functions/place.mts`): a destination that was typed but not chosen is looked up when the journey starts. It can be a name, coordinates, a plus code or a Google Maps link. If the exact name is unknown, the closest match is used and the rider is told; if nothing matches, the ride starts without a route and the vara follows the km travelled.
+- **Overtaking** (`src/lib/passing.ts`): the rider and the background vehicles look for room, check who is coming, go round slower ones and return to their lane.
+- **Streets as wide as they are** (`fitRoads` in `src/street/tiles.ts`): the space between the houses on the map gives the width of small streets. People, waiting rickshaws and tea stalls (`src/street/people.ts`) are scenery, not real.
 - **Day, cloudy, rain and night** in Street view (`src/street/mood.ts`): drifting clouds, and in the rain wet roads, puddles and splashes. The rider picks one; it is not the real weather. Night starts by itself at 6 pm Dhaka time.
 - **Live meter** during the ride, and a comparison with the rate after paying.
 - **Share:** a picture of the trip, made on the device.
@@ -62,6 +65,8 @@ All the addresses are in `src/lib/services.ts`. If search or routing is down, yo
 Trips stay in the browser on your phone, except what you choose to share.
 
 A live link holds a random 128-bit number. While sharing is on, our server keeps only the latest stretch of the ride, and anyone with the link can read it. Ending the journey or tapping Stop sharing erases the position. If the app closes without ending, the position stops being shown two hours after the last update, and leftovers are erased within days, when others start sharing.
+
+When a real ride is paid, a tick box (on at first, and remembered when turned off) adds the vara to the average for other riders. Only the area, distance, vehicle, vara and month are sent. A Google Maps short link that is pasted in goes through our server to Google, because the browser cannot open it by itself; nothing of it is stored.
 
 Clearing browser data deletes your saved trips. Search text, and the start, end and tapped points, are sent to the services above to find names and routes; the GPS path of the ride is not. Map requests reveal the area being viewed.
 

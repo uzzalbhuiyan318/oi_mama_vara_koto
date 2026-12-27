@@ -26,6 +26,8 @@ export interface ActiveRide {
   vehicle: VehicleType
   from: string
   destination: Place | null
+  /** What the rider typed, when it could not be found on the map. */
+  goal?: string
   agreedFare: number | null
   /** What the app offered, when the rider did not set a vara. Never counted as agreed or paid. */
   suggestedFare?: number

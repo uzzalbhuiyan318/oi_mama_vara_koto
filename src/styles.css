@@ -197,3 +197,8 @@ dialog.apps .hint { min-height: 1.4em; overflow-wrap: anywhere; }
 .field.agreed { display: flex; flex-wrap: wrap; }
 .agreed .money input { font: 700 24px/1 'Baloo Da 2', sans-serif; color: var(--pink); }
 .pick { padding-top: 8px; color: #8c0f38; font-weight: 600; font-size: 15px; }
+.tick { display: flex; gap: 12px; align-items: flex-start; margin: 14px 0; font-weight: 600; cursor: pointer; }
+.tick input { flex: none; width: 24px; height: 24px; margin: 0; accent-color: var(--teal, #0b6e6e); }
+.tick small { display: block; font-weight: 400; color: var(--soft); }
+.on-ride .notice { max-width: calc(100% - 124px); margin-right: 0; }
+.search .hint .link { min-height: 0; padding: 0; }

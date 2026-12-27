@@ -1,5 +1,6 @@
 import { cellOf, checkReport, type Community, type Report } from './community'
 import { lang } from './i18n'
+import { findPlace, isShortLink, readHint, type Sources } from './findPlace'
 import { decodeLane, encodeLane, type Lane } from './lanes'
 import type { Trip } from './store'
 /*
@@ -33,7 +34,21 @@ function toPlace(f: any): Place {
   return { name, detail, at: f.geometry.coordinates }
 }
 
+const sources = (near: LngLat, signal: AbortSignal): Sources => ({
+  open: async (link) => (await getJson(`/api/place?u=${encodeURIComponent(link)}`, signal, 8000)).url ?? null,
+  quick: (q) => searchPlaces(q, near, signal),
+  full: (q) => searchPlacesBackup(q, near, signal),
+})
+
+/** The best place for what the rider typed or pasted, so a journey can start without choosing from a list. */
+export const lookUp = (text: string, near: LngLat) => findPlace(text, near, sources(near, AbortSignal.timeout(15_000)))
+
 export async function searchPlaces(q: string, near: LngLat, signal: AbortSignal): Promise<Place[]> {
+  if (isShortLink(q) || readHint(q, near)) {
+    // A pasted link or code: read it here, and never send it to the search server.
+    const p = await findPlace(q, near, sources(near, signal))
+    return p ? [p.place] : []
+  }
   const params = new URLSearchParams({ q, limit: '6', lang: lang === 'bn' ? 'default' : 'en', bbox: BANGLADESH, lon: near[0].toFixed(3), lat: near[1].toFixed(3) })
   return (await getJson(`${PHOTON}/api?${params}`, signal, 5000)).features.map(toPlace)
 }

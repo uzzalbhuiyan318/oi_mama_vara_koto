@@ -1,26 +1,34 @@
 import { Local } from '../street/tiles'
 import type { LngLat, VehicleType } from './geo'
+import { behind, plan, type Me, type Near } from './passing'
 import { Body, SPECS, Track2D, wrap, type Vec } from './motion'
 
 /* Two ways to move the same vehicle: driven on screen, or led by GPS. Both run once per drawn frame. */
 
 export interface Controls { up: boolean; down: boolean; left: boolean; right: boolean }
-export interface Pose { at: LngLat; heading: number; v: number; steer: number; rolled: number }
+export interface Pose { at: LngLat; heading: number; v: number; steer: number; rolled: number; /** How many times faster than real time. */ pace?: number }
 export interface Mover { frame(dt: number): Pose }
 export interface Step { at: LngLat; heading: number; speed: number; t: number; auto: boolean }
 
 /** What the vehicle knows about the street. Both return null where no road is mapped. */
 export interface Streets {
   /** The lane to use for this position and direction. */
-  lane(at: LngLat, heading: number, reach: number): { at: LngLat; heading: number } | null
+  lane(at: LngLat, heading: number, reach: number): Lane | null
   /** The nearest allowed position, when this one is over the kerb. */
   kerb(at: LngLat): LngLat | null
+  /** The other vehicles around. */
+  traffic?(): Other[]
 }
+/** `left` and `right`: how far the vehicle may move over and still be on the road. */
+export interface Lane { at: LngLat; heading: number; left?: number; right?: number }
+export interface Other { at: LngLat; heading: number; v: number; half: number; wide: number }
 
 export const PACES = [1, 2, 4]
 const MAX_STEP = 1 / 50
 const REPORT_MS = 200
 const DEG = 180 / Math.PI
+const [HALF, WIDE] = [1.35, 0.6] // half the length and width of a rickshaw
+const MIDDLE = 0.8 // its middle is this far in front of the rear axle
 
 const steps = (dt: number, fn: (h: number) => void) => {
   const n = Math.max(1, Math.ceil(dt / MAX_STEP))
@@ -40,15 +48,74 @@ abstract class Vehicle implements Mover {
   get heading() {
     return (this.body.heading * DEG + 360) % 360
   }
-  protected lane(p: Vec, heading: number, reach: number): { p: Vec; heading: number } | null {
+  protected lane(p: Vec, heading: number, reach: number): { p: Vec; heading: number; left: number; right: number } | null {
     const l = this.streets.lane(this.local.toLngLat(p), (heading * DEG + 360) % 360, reach)
-    return l && { p: this.local.fromLngLat(l.at), heading: l.heading / DEG }
+    return l && { p: this.local.fromLngLat(l.at), heading: l.heading / DEG, left: l.left ?? 0, right: l.right ?? 0 }
+  }
+
+  private others: Near[] = []
+  private here: { left: number; right: number; now: number; r: Vec } | null = null
+
+  /** Looks around once per picture; in between, everyone is assumed to keep going. */
+  private look() {
+    const b = this.body
+    this.others = []
+    this.here = null
+    const seen = this.streets.traffic?.()
+    if (!seen) return
+    const lane = this.lane(b.p, b.heading, 9)
+    if (!lane || Math.abs(wrap(lane.heading - b.heading)) > 1.2) return
+    const f: Vec = [Math.sin(lane.heading), -Math.cos(lane.heading)]
+    const r: Vec = [-f[1], f[0]]
+    const [fx, fz] = b.forward()
+    const me: Vec = [b.p[0] + fx * MIDDLE, b.p[1] + fz * MIDDLE]
+    this.here = { left: lane.left, right: lane.right, now: (b.p[0] - lane.p[0]) * r[0] + (b.p[1] - lane.p[1]) * r[1], r }
+    for (const o of seen) {
+      const p = this.local.fromLngLat(o.at)
+      const [dx, dz] = [p[0] - me[0], p[1] - me[1]]
+      if (Math.hypot(dx, dz) > 50) continue
+      const along = Math.cos(o.heading / DEG - lane.heading)
+      let side = (p[0] - lane.p[0]) * r[0] + (p[1] - lane.p[1]) * r[1]
+      if (Math.abs(along) > 0.5 && Math.hypot(dx, dz) > 6) {
+        // On a bend, measure from the lane where they are, not from a straight line ahead of me.
+        const there = this.lane(p, lane.heading, 9)
+        if (there) side = (p[0] - there.p[0]) * Math.cos(there.heading) + (p[1] - there.p[1]) * Math.sin(there.heading)
+      }
+      this.others.push({ ahead: dx * f[0] + dz * f[1], side, v: o.v * along, half: o.half, wide: o.wide })
+    }
+  }
+
+  private me(want: number, push: number): Me {
+    const { left, right, now } = this.here!
+    return { v: this.body.v, want, push, now, left, right, half: HALF, wide: WIDE }
+  }
+  /** Room beside the lane and a safe speed, going round slower traffic. */
+  protected pass(want: number, push: number): { shift: Vec; side: number; speed: number } | null {
+    if (!this.here || !this.others.length) return null
+    const { side, speed } = plan(this.me(want, push), this.others)
+    return { side, speed, shift: [this.here.r[0] * side, this.here.r[1] * side] }
+  }
+  protected keepBehind(want: number): number {
+    return this.here && this.others.length ? Math.min(want, behind(this.me(want, want), this.others)) : want
+  }
+  /** Two vehicles cannot be in one place: slide apart when they touch. */
+  protected nudge(dt: number) {
+    if (!this.here) return
+    const { now, r } = this.here
+    for (const o of this.others) {
+      const d = now - o.side
+      if (Math.abs(o.ahead) > HALF + o.half - 0.2 || Math.abs(d) > WIDE + o.wide) continue
+      const by = (d < 0 ? -1 : 1) * Math.min(0.9 * dt, WIDE + o.wide - Math.abs(d))
+      this.body.p = [this.body.p[0] + r[0] * by, this.body.p[1] + r[1] * by]
+    }
   }
   protected abstract advance(dt: number): void
   frame(dt: number): Pose {
     let rolled = 0
+    this.look()
     steps(dt, (h) => {
       this.advance(h)
+      for (const o of this.others) o.ahead += (o.v - this.body.v) * h
       rolled += this.body.v * h
     })
     return { at: this.at, heading: this.heading, v: this.body.v, steer: this.body.steer, rolled }
@@ -92,7 +159,7 @@ export class Driver extends Vehicle {
   offRoute = () => this.route?.closest(this.body.p).d ?? Infinity
 
   frame(dt: number): Pose {
-    const pose = super.frame(dt * this.pace)
+    const pose = { ...super.frame(dt * this.pace), pace: this.pace }
     this.t += dt * 1000 * this.pace
     this.sinceReport += dt * 1000
     if (this.sinceReport >= REPORT_MS) {
@@ -124,12 +191,14 @@ export class Driver extends Vehicle {
     const aim = route.point(this.along + ahead)
     // Drive in the left lane instead of on the middle of the road.
     const lane = this.lane(aim.p, aim.heading, 6)
+    const room = left > 25 ? this.pass(b.spec.cruise, b.spec.top) : null
     const want: Vec = lane && left > 12 ? [lane.p[0] - aim.p[0], lane.p[1] - aim.p[1]] : [0, 0]
     const k = 1 - Math.exp(-dt / 0.9)
+    if (room) want.forEach((_, i) => (want[i] += room.shift[i]))
     this.shift = [this.shift[0] + (want[0] - this.shift[0]) * k, this.shift[1] + (want[1] - this.shift[1]) * k]
 
     // Slow down for the sharpest bend coming up, and to stop at the end.
-    let speed = Math.min(b.spec.cruise, 0.6 + Math.sqrt(2 * left))
+    let speed = Math.min(room ? room.speed : this.keepBehind(b.spec.cruise), 0.6 + Math.sqrt(2 * left))
     for (const d of [2, 6, 11, 17]) {
       const bend = Math.abs(wrap(route.point(this.along + d + 4).heading - route.point(this.along + d - 3).heading))
       const inBend = Math.sqrt(9 / Math.max(0.05, bend))
@@ -141,7 +210,7 @@ export class Driver extends Vehicle {
   private steerByHand(dt: number) {
     const b = this.body
     const { up, down, left, right } = this.controls
-    const want = up && !down ? b.spec.top : down && b.v < 0.2 ? -1.4 : 0
+    let want = up && !down ? b.spec.top : down && b.v < 0.2 ? -1.4 : 0
     const turn = Number(right) - Number(left)
     let steer = turn * b.steerLimit(Math.max(b.v, 2.2))
     if (!turn && b.v > 0.6) {
@@ -149,10 +218,14 @@ export class Driver extends Vehicle {
       const lane = this.lane(b.p, b.heading, 9)
       if (lane) {
         const d = 5 + b.v
-        steer = b.steerTo([lane.p[0] + Math.sin(lane.heading) * d, lane.p[1] - Math.cos(lane.heading) * d])
+        const room = want > 0 ? this.pass(want, want) : null
+        const [sx, sz] = room?.shift ?? [0, 0]
+        steer = b.steerTo([lane.p[0] + sx + Math.sin(lane.heading) * d, lane.p[1] + sz - Math.cos(lane.heading) * d])
+        if (room) want = room.speed
       }
-    }
+    } else if (want > 0) want = this.keepBehind(want)
     b.step(dt, want, steer, down)
+    if (b.v) this.nudge(dt)
     if (!b.v) return
     const kerb = this.streets.kerb(this.at)
     if (kerb) {
@@ -175,6 +248,7 @@ export class GpsFollower extends Vehicle {
   private age = 0
   private far = 90
   private jump = 60
+  private shift: Vec = [0, 0]
 
   /** `slow` is for watching someone else's ride: a batch of positions every that many seconds. */
   constructor(at: LngLat, headingDeg: number, vehicle: VehicleType, streets: Streets, private slow = 0) {
@@ -216,7 +290,7 @@ export class GpsFollower extends Vehicle {
       const [dx, dz] = [this.crumbs[0][0] - b.p[0], this.crumbs[0][1] - b.p[1]]
       const d = Math.hypot(dx, dz)
       const behind = dx * fx + dz * fz < 0
-      if (d < 2 || (behind && d < 9 && this.crumbs.length > 1)) this.crumbs.shift()
+      if (d < 2 || (behind && d < (this.crumbs.length > 1 ? 9 : 5))) this.crumbs.shift()
       else break
     }
     if (!this.crumbs.length) return b.step(dt, 0, 0)
@@ -231,6 +305,11 @@ export class GpsFollower extends Vehicle {
     const want = Math.min(17, line.length / Math.max(1, this.every * 1.3 - this.age))
     const rate = want > b.v ? 3.5 : 4.5
     b.v += Math.max(-rate * dt, Math.min(rate * dt, want - b.v))
-    b.step(dt, b.v, b.steerTo(line.point(Math.min(line.length, 3 + b.v * 0.7)).p))
+    // The position decides how fast; traffic in the picture only decides which side to go round.
+    const round = b.v > 1 ? this.pass(b.v, b.v + 1)?.shift ?? [0, 0] : [0, 0]
+    const k = 1 - Math.exp(-dt / 0.9)
+    this.shift = [this.shift[0] + (round[0] - this.shift[0]) * k, this.shift[1] + (round[1] - this.shift[1]) * k]
+    const to = line.point(Math.min(line.length, 3 + b.v * 0.7)).p
+    b.step(dt, b.v, b.steerTo([to[0] + this.shift[0], to[1] + this.shift[1]]))
   }
 }

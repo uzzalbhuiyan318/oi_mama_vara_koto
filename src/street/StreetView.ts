@@ -1,11 +1,12 @@
 import * as T from 'three'
-import type { Pose } from '../lib/driver'
+import type { Lane, Other, Pose } from '../lib/driver'
 import type { LngLat, VehicleType } from '../lib/geo'
 import { Rig } from '../map/vehicles'
 import { City } from './city'
 import { LOOK, type Mood } from './mood'
 import * as tex from './textures'
 import { loadTile, Local, nearest, snapToRoad, type Pt, type Sign } from './tiles'
+import { People } from './people'
 import { Traffic } from './traffic'
 
 const SIGNS = 7
@@ -34,6 +35,8 @@ export class StreetView {
   private mood: Mood = 'day'
   private city = new City()
   private traffic = new Traffic()
+  private people = new People()
+  private began = 0
   private ground: T.Mesh
   private rig: Rig
   private route: T.Mesh
@@ -90,7 +93,7 @@ export class StreetView {
     this.goal.add(pin, ball, ring)
     this.goal.visible = false
 
-    this.scene.add(dome, this.ground, this.fill, this.sun, this.sun.target, this.city.group, this.traffic.group, this.rig.group, this.route, this.goal)
+    this.scene.add(dome, this.ground, this.fill, this.sun, this.sun.target, this.city.group, this.traffic.group, this.people.group, this.rig.group, this.route, this.goal)
     // The lamp hangs under the front of the vehicle and lights the road ahead.
     this.lamp.position.set(0, 1.5, -1.6)
     this.lamp.target.position.set(0, 0, -14)
@@ -301,11 +304,13 @@ export class StreetView {
     if (best.name !== this.roadName) this.on.road((this.roadName = best.name))
   }
 
-  lane(where: LngLat, headingDeg: number, reach: number): { at: LngLat; heading: number } | null {
+  lane(where: LngLat, headingDeg: number, reach: number): Lane | null {
     const p = this.local.fromLngLat(where)
     const l = snapToRoad(p, headingDeg, this.city.roadsNear(p), reach)
-    return l && { at: this.local.toLngLat(l.at), heading: l.heading }
+    return l && { ...l, at: this.local.toLngLat(l.at) }
   }
+
+  others = (): Other[] => this.traffic.seen().map((o) => ({ at: this.local.toLngLat(o.at), heading: (Math.atan2(o.d[0], -o.d[1]) * 180) / Math.PI, v: o.v, half: o.half, wide: o.wide }))
 
   kerb(where: LngLat): LngLat | null {
     const p = this.local.fromLngLat(where)
@@ -360,7 +365,12 @@ export class StreetView {
     this.goal.children[1].position.y = 10 + Math.sin(performance.now() / 400) * 0.25
 
     this.city.update(p)
-    this.traffic.update(Math.min(dt, 0.1), p, this.rig.group.rotation.y, dt > 0 ? pose.rolled / dt : 0, this.city)
+    // At 2× or 4× the whole street runs faster, or everyone else would seem to crawl.
+    const time = Math.min(dt, 0.1) * (pose.pace ?? 1)
+    const n = Math.max(1, Math.ceil(time / 0.06))
+    for (let i = 0; i < n; i++) this.traffic.update(time / n, p, this.rig.group.rotation.y, pose.v, this.city)
+    if (this.city.tiles.size) this.began += dt
+    this.people.update(time, p, this.city, this.began < 2)
     if (performance.now() - this.lastSlow > 700) {
       this.lastSlow = performance.now()
       this.fetchAround(p)
@@ -388,6 +398,7 @@ export class StreetView {
     if (to >= 2 && !this.plain) {
       this.plain = true
       this.city.simplify()
+      this.people.simplify()
       const full = this.ground.material as T.MeshStandardMaterial
       this.ground.material = new T.MeshLambertMaterial({ map: full.map })
       full.normalMap?.dispose()
@@ -407,6 +418,7 @@ export class StreetView {
   destroy() {
     this.dead = true
     this.city.dispose()
+    this.people.dispose()
     this.traffic.dispose()
     for (const s of this.boards.values()) {
       s.material.map?.dispose()

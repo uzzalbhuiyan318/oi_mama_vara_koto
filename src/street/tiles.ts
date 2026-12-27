@@ -6,11 +6,11 @@ import { TILES_URL } from '../lib/services'
 /* Reads the same free map tiles as the flat map and turns them into metres around a starting point: +x east, +z south. */
 
 export type Pt = [number, number]
-export interface Road { pts: Pt[]; width: number; kind: 'main' | 'mid' | 'lane' | 'path'; oneway: number }
+export interface Road { pts: Pt[]; width: number; kind: 'main' | 'mid' | 'lane' | 'path'; oneway: number; dirt?: boolean }
 export interface Building { ring: Pt[]; height: number; seed: number }
 export interface Area { rings: Pt[][]; box: [number, number, number, number] }
 export interface Sign { at: Pt; name: string; rank: number }
-export interface StreetTile { key: string; roads: Road[]; buildings: Building[]; green: Area[]; water: Area[]; viaducts: Pt[][]; signs: Sign[]; names: { pts: Pt[]; name: string }[] }
+export interface StreetTile { key: string; roads: Road[]; buildings: Building[]; green: Area[]; water: Area[]; viaducts: { pts: Pt[]; wide: number }[]; signs: Sign[]; names: { pts: Pt[]; name: string }[] }
 
 const Z = 14
 const N = 2 ** Z
@@ -103,12 +103,14 @@ export async function loadTile(tx: number, ty: number, local: Local): Promise<St
   each('transportation', (f, parts, p) => {
     if (f.type !== 2) return
     if (p.class === 'rail' || p.class === 'transit') {
-      if (p.brunnel === 'bridge') out.viaducts.push(...parts)
+      if (p.brunnel === 'bridge') out.viaducts.push(...parts.map((pts) => ({ pts, wide: 4.6 })))
       return
     }
+    // Expressways run above the street. Rickshaws are not allowed up there.
+    if (/^motorway/.test(p.class) && p.brunnel === 'bridge') return void out.viaducts.push(...parts.map((pts) => ({ pts, wide: p.ramp ? 4 : 8.5 })))
     const w = WIDTH[p.class]
     if (!w || p.brunnel === 'tunnel') return
-    for (const pts of parts) if (pts.length > 1) out.roads.push({ pts, kind: w[0], width: p.oneway && w[0] === 'main' ? w[1] * 0.75 : w[1], oneway: Number(p.oneway) || 0 })
+    for (const pts of parts) if (pts.length > 1) out.roads.push({ pts, kind: w[0], width: p.oneway && w[0] === 'main' ? w[1] * 0.75 : w[1], oneway: Number(p.oneway) || 0, dirt: p.surface === 'unpaved' })
   })
   each('building', (_f, parts, p) => {
     for (const r of parts) {
@@ -133,9 +135,10 @@ export async function loadTile(tx: number, ty: number, local: Local): Promise<St
     if (name && parts[0]?.[0]) out.signs.push({ at: parts[0][0], name, rank: Number(p.rank) || 99 })
   })
   each('transportation_name', (_f, parts, p) => {
-    const name = nameOf(p)
+    const name = /^motorway/.test(p.class) ? '' : nameOf(p)
     if (name) for (const pts of parts) out.names.push({ pts, name })
   })
+  fitRoads(out.roads, out.buildings)
   return out
 }
 
@@ -155,10 +158,11 @@ export function nearest(p: Pt, pts: Pt[]): { d: number; at: Pt; dir: Pt } {
   return best
 }
 
+interface Snap { at: Pt; heading: number; left: number; right: number }
 /** GPS wanders several metres, so draw the rider on the road they are most likely using: near, and heading the same way. */
-export function snapToRoad(p: Pt, headingDeg: number, roads: Road[], reach = 18): { at: Pt; heading: number } | null {
+export function snapToRoad(p: Pt, headingDeg: number, roads: Road[], reach = 18): Snap | null {
   const h: Pt = [Math.sin((headingDeg * Math.PI) / 180), -Math.cos((headingDeg * Math.PI) / 180)]
-  let best: { at: Pt; heading: number } | null = null
+  let best: Snap | null = null
   let bestCost = Infinity
   for (const r of roads) {
     const n = nearest(p, r.pts)
@@ -172,7 +176,60 @@ export function snapToRoad(p: Pt, headingDeg: number, roads: Road[], reach = 18)
     // Follow the road's own direction unless the rider is clearly crossing or turning.
     const sign = along < 0 ? -1 : 1
     const dir: Pt = Math.abs(along) > 0.75 ? [n.dir[0] * sign, n.dir[1] * sign] : h
-    best = { at: [n.at[0] + dir[1] * side, n.at[1] - dir[0] * side], heading: (Math.atan2(dir[0], -dir[1]) * 180) / Math.PI }
+    best = { at: [n.at[0] + dir[1] * side, n.at[1] - dir[0] * side], heading: (Math.atan2(dir[0], -dir[1]) * 180) / Math.PI, left: Math.max(0, r.width / 2 - 0.7 - side), right: Math.max(0, r.width / 2 - 0.7 + side) }
   }
   return best
+}
+
+const median = (n: number[]) => n.sort((a, b) => a - b)[Math.floor(n.length / 2)]
+/**
+ * The map does not say how wide a small street is, but the houses along it do. In a narrow goli they stand
+ * three or four metres apart, so the street is drawn that narrow instead of cutting the houses back.
+ */
+export function fitRoads(roads: Road[], buildings: Building[]) {
+  const [size, reach] = [16, 9]
+  const grid = new Map<string, [Pt, Pt][]>()
+  const key = (x: number, z: number) => `${Math.floor(x / size)},${Math.floor(z / size)}`
+  for (const b of buildings) {
+    b.ring.forEach((p, i) => {
+      const q = b.ring[(i + 1) % b.ring.length]
+      const n = Math.max(1, Math.ceil(Math.hypot(q[0] - p[0], q[1] - p[1]) / 8))
+      for (const k of new Set(Array.from({ length: n + 1 }, (_, j) => key(p[0] + ((q[0] - p[0]) * j) / n, p[1] + ((q[1] - p[1]) * j) / n)))) grid.get(k)?.push([p, q]) ?? grid.set(k, [[p, q]])
+    })
+  }
+  /** Distance from p to the first wall in direction d. */
+  const wall = (p: Pt, d: Pt) => {
+    let best = Infinity
+    for (const k of new Set([0, reach / 2, reach].map((t) => key(p[0] + d[0] * t, p[1] + d[1] * t)))) {
+      for (const [a, b] of grid.get(k) ?? []) {
+        const [ex, ez, ax, az] = [b[0] - a[0], b[1] - a[1], a[0] - p[0], a[1] - p[1]]
+        const det = ex * d[1] - ez * d[0]
+        if (Math.abs(det) < 1e-9) continue
+        const [t, u] = [(ex * az - ez * ax) / det, (d[0] * az - d[1] * ax) / det]
+        if (t > 0 && t < best && u >= 0 && u <= 1) best = t
+      }
+    }
+    return best
+  }
+  for (const r of roads) {
+    if (r.kind !== 'lane' && !(r.kind === 'mid' && r.width < 7)) continue
+    const [left, right]: number[][] = [[], []]
+    let looks = 0
+    for (let i = 1; i < r.pts.length; i++) {
+      const [a, b] = [r.pts[i - 1], r.pts[i]]
+      const l = Math.hypot(b[0] - a[0], b[1] - a[1])
+      const n: Pt = [(b[1] - a[1]) / l, -(b[0] - a[0]) / l]
+      for (let s = Math.min(5, l / 2); s < l; s += 10) {
+        const p: Pt = [a[0] + ((b[0] - a[0]) * s) / l, a[1] + ((b[1] - a[1]) * s) / l]
+        looks++
+        const [x, y] = [wall(p, n), wall(p, [-n[0], -n[1]])]
+        if (Math.min(x, y) < 0.8) continue // the outline lies on the road, so it says nothing about the width
+        if (x < reach) left.push(x)
+        if (y < reach) right.push(y)
+      }
+    }
+    if (Math.min(left.length, right.length) < Math.max(1, looks * 0.35)) continue
+    r.width = Math.max(3, Math.min(r.width, median(left) + median(right) - 1.4))
+    if (r.width < 5.2) r.kind = 'lane'
+  }
 }

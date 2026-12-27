@@ -2,6 +2,8 @@ import * as T from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import * as tex from './textures'
 import { clearOfRoads } from './trim'
+import { bake, paintMat } from './traffic'
+import { buildVehicle } from '../map/vehicles'
 import { inArea, nearest, signedArea, type Area, type Building, type Pt, type Road, type StreetTile } from './tiles'
 
 export const CELL = 140
@@ -120,6 +122,27 @@ function canopy(): T.BufferGeometry {
   return mergeGeometries(parts)
 }
 
+/** A tea stall: a counter with jars under a plastic sheet on bamboo. */
+function stall(): T.BufferGeometry {
+  const g = new T.Group()
+  const put = (geo: T.BufferGeometry, color: string, x: number, y: number, z: number, rx = 0) => {
+    const m = new T.Mesh(geo, new T.MeshStandardMaterial({ color }))
+    m.position.set(x, y, z)
+    m.rotation.x = rx
+    g.add(m)
+  }
+  const box = (w: number, h: number, d: number) => new T.BoxGeometry(w, h, d)
+  put(box(1.7, 0.85, 0.7), '#7a5636', 0, 0.43, 0)
+  put(box(1.8, 0.05, 0.8), '#a98657', 0, 0.88, 0)
+  put(box(2.3, 0.04, 1.9), '#2a6aa8', 0, 2.05, -0.15, 0.16)
+  for (const [x, z] of [[-1.05, -0.95], [1.05, -0.95], [-1.05, 0.65], [1.05, 0.65]]) put(new T.CylinderGeometry(0.03, 0.03, 2.1, 5), '#b59a63', x, 1.03, z)
+  ;['#d9b25f', '#b5542f', '#e6dcc0', '#c23b3b', '#6f9a4e'].forEach((c, i) => put(new T.CylinderGeometry(0.09, 0.09, 0.26, 8), c, -0.6 + i * 0.22, 1.03, -0.12))
+  put(new T.CylinderGeometry(0.13, 0.15, 0.24, 10), '#a7abab', 0.6, 1.02, 0.05)
+  put(box(1.5, 0.05, 0.28), '#8a6a45', 0, 0.42, -1.15)
+  for (const x of [-0.65, 0.65]) put(box(0.06, 0.42, 0.24), '#6a4e31', x, 0.21, -1.15)
+  return bake(g)
+}
+
 export class City {
   readonly group = new T.Group()
   readonly tiles = new Map<string, StreetTile>()
@@ -166,6 +189,8 @@ export class City {
       lamp: new T.BoxGeometry(0.6, 0.12, 0.26),
       pool: new T.CircleGeometry(6.5, 24).rotateX(-Math.PI / 2),
       arm: new T.BoxGeometry(1.7, 0.12, 0.12),
+      parked: bake(buildVehicle('rickshaw', false)),
+      stall: stall(),
       tank: new T.CylinderGeometry(0.7, 0.7, 1.5, 10).translate(0, 0.95, 0),
     }
   }
@@ -208,7 +233,7 @@ export class City {
     const [green, water, deck, pillar] = [new Geo(), new Geo(), new Geo(), new Geo()]
     for (const a of t.green) green.flat(a.rings[0], a.rings.slice(1), Y.green)
     for (const a of t.water) water.flat(a.rings[0], a.rings.slice(1), Y.water)
-    for (const v of t.viaducts) this.viaduct(v, deck, pillar)
+    for (const v of t.viaducts) this.viaduct(v.pts, v.wide, deck, pillar)
     for (const m of [green.mesh(this.mat.green), water.mesh(this.mat.water), deck.mesh(this.mat.concrete, 'both'), pillar.mesh(this.mat.concrete, 'both')]) {
       if (!m) continue
       this.tileMeshes.push(m)
@@ -221,11 +246,11 @@ export class City {
     }
   }
 
-  /** The metro line, raised on pillars. */
-  private viaduct(pts: Pt[], deck: Geo, pillar: Geo) {
+  /** The metro line or an expressway, raised on pillars. */
+  private viaduct(pts: Pt[], w: number, deck: Geo, pillar: Geo) {
     if (pts.length < 2) return
     const s = sides(pts)
-    const [lo, hi, w] = [9, 10.6, 4.6]
+    const [lo, hi] = [9, 10.6]
     for (let i = 1; i < pts.length; i++) {
       const e = (k: number, side: number, y: number) => [pts[k][0] + s[k][0] * side, y, pts[k][1] + s[k][1] * side]
       const uv = [[0, 0], [1, 0], [1, 1], [0, 1]]
@@ -236,13 +261,25 @@ export class City {
       deck.quad([e(i, -w, lo), e(i - 1, -w, lo), e(i - 1, -w, hi), e(i, -w, hi)], [-n[0], 0, -n[1]], uv)
     }
     for (const { at, dir } of walk(pts, 30)) {
-      const box = (hw: number, y0: number, y1: number, hd: number) => {
-        const c = (a: number, b: number): Pt => [at[0] - dir[1] * a + dir[0] * b, at[1] + dir[0] * a + dir[1] * b]
+      const box = (hw: number, y0: number, y1: number, hd: number, o = 0) => {
+        const c = (a: number, b: number): Pt => [at[0] - dir[1] * (a + o) + dir[0] * b, at[1] + dir[0] * (a + o) + dir[1] * b]
         const ring = [c(-hw, -hd), c(-hw, hd), c(hw, hd), c(hw, -hd)]
         this.walls(ring, y0, y1, pillar, 0)
       }
-      box(0.95, 0, 8.2, 0.95)
-      box(3.4, 8.1, 9, 1.1)
+      // Over a road it stands on a leg at each side, so the way below stays free.
+      const spot = (o: number): Pt => [at[0] - dir[1] * o, at[1] + dir[0] * o]
+      const free = (o: number) => this.roadsNear(spot(o)).every((r) => nearest(spot(o), r.pts).d > r.width / 2 + 1.1)
+      if (free(0)) {
+        box(0.95, 0, 8.2, 0.95)
+        box(Math.max(3.4, w * 0.8), 8.1, 9, 1.1)
+        continue
+      }
+      const leg = (s: 1 | -1) => [4, 5.5, 7, 8.5, 10, 12, 14].find((o) => free(o * s))
+      const [a, b] = [leg(-1), leg(1)]
+      if (a) box(0.8, 0, 8.2, 0.9, -a)
+      if (b) box(0.8, 0, 8.2, 0.9, b)
+      const [from, to] = [-(a ?? w * 0.8) - 1, (b ?? w * 0.8) + 1]
+      box((to - from) / 2, 8, 9, 1.1, (from + to) / 2)
     }
   }
 
@@ -403,6 +440,8 @@ export class City {
     const trees: { at: Pt; h: number; r: number }[] = []
     const poles: { at: Pt; dir: Pt }[] = []
     const wires: number[] = []
+    const parked: { at: Pt; turn: number }[] = []
+    const stalls: { at: Pt; turn: number }[] = []
 
     for (const r of roads) {
       const side = sides(r.pts)
@@ -424,6 +463,11 @@ export class City {
           const w = h + (r.kind === 'main' ? 3.4 : 2)
           strip(g.walk, i, -w, w, Y.walk, (p) => [p[0] / 3.2, p[1] / 3.2])
           strip(g.kerb, i, -h - 0.22, h + 0.22, Y.kerb, (_p, l) => [l / 4, 0.5])
+        }
+        else strip(g.kerb, i, -h - 0.3, h + 0.3, Y.kerb, (_p, l) => [l / 4, 0.5]) // the drain beside a goli
+        if (r.dirt) {
+          strip(g.dirt, i, -h, h, Y.road, (p) => [p[0] / 5, p[1] / 5])
+          continue
         }
         strip(g.road, i, -h, h, Y.road, ground)
         const d = Math.min(1.5, h * 0.55)
@@ -473,6 +517,16 @@ export class City {
             }
           }
           last = here
+        }
+        // Waiting rickshaws and tea stalls at the edge of the road.
+        for (const w of walk(r.pts, 23, 14)) {
+          const [k, s] = [rnd(), rnd() < 0.5 ? -1 : 1]
+          const o = (h + (k < 0.3 ? 1 : 2.6)) * s
+          const at: Pt = [w.at[0] - w.dir[1] * o, w.at[1] + w.dir[0] * o]
+          if (k > 0.45 || !mine(at) || !clear(at, k < 0.3 ? 0.8 : 1.4) || !open(at)) continue
+          const along = Math.atan2(-w.dir[0], -w.dir[1])
+          if (k < 0.3) parked.push({ at, turn: along + (s > 0 ? 0 : Math.PI) + (rnd() - 0.5) * 0.25 })
+          else stalls.push({ at, turn: along + (s > 0 ? Math.PI / 2 : -Math.PI / 2) })
         }
         for (const w of walk(r.pts, r.kind === 'main' ? 17 : 31, 4)) {
           const o = h + (r.kind === 'main' ? 2.3 : 1.7)
@@ -552,6 +606,12 @@ export class City {
       o.scale.set(t.r * 1.15, t.r * 0.95, t.r * 1.15)
       o.rotation.y = a
     }, (i) => greensTone[Math.floor(i / 2) % 4])
+    for (const [geo, list] of [[this.shape.parked, parked], [this.shape.stall, stalls]] as const) {
+      many(geo, paintMat, list.length, (i, o) => {
+        o.position.set(list[i].at[0], 0, list[i].at[1])
+        o.rotation.y = list[i].turn
+      })
+    }
     many(this.shape.pole, this.mat.steel, poles.length, (i, o) => o.position.set(poles[i].at[0], 0, poles[i].at[1]))
     many(this.shape.arm, this.mat.steel, poles.length, (i, o) => {
       o.position.set(poles[i].at[0], 7.45, poles[i].at[1])

@@ -9,7 +9,7 @@ import { MIN_LANE_M, takeShortcuts, type Lane } from './lib/lanes'
 import { loadPlaces, metresLeft, savePlaces, withRecent, type Places } from './lib/extras'
 import { MOODS, moodNow, type Mood } from './street/mood'
 import { paidFor, type Community } from './lib/community'
-import { findRoute, loadCommunity, loadLanes, placeName, sendLanes, sendReport } from './lib/services'
+import { findRoute, loadCommunity, loadLanes, lookUp, placeName, sendLanes, sendReport } from './lib/services'
 import { EVERY_S, liveLink, newShare, sendLive, type LiveRide } from './lib/live'
 import { ring } from './lib/sound'
 import { deleteTrip, keepActive, listTrips, loadActive, saveTrip, type ActiveRide, type Trip } from './lib/store'
@@ -49,6 +49,7 @@ export function App() {
   const ride = useRef<ActiveRide | null>(null)
   const stop = useRef<() => void>(() => {})
   const keepRiding = useRef(false)
+  const keepNotice = useRef(0)
   const screenRef = useRef<Screen>('home')
   const driver = useRef<Driver | null>(null)
   const gps = useRef<GpsFollower | null>(null)
@@ -142,7 +143,7 @@ export function App() {
   function onGps(fix: Fix) {
     const result = record(fix)
     if (result === 'weak') return setNotice('Weak GPS signal. Move to an open area, or tap Drive on screen.')
-    setNotice('')
+    if (Date.now() > keepNotice.current) setNotice('')
     const r = ride.current
     if (result !== 'moved' || !r) return
     gps.current?.push(fix.at, r.track.heading)
@@ -208,19 +209,38 @@ export function App() {
   const paid = quote?.metres != null && community ? paidFor(community, vehicle, quote.from, quote.to, quote.metres)?.paid ?? null : null
   const suggestion = quote?.metres != null ? { fare: suggestFare(fareRange(quote.metres), paid?.mid ?? null), paid } : null
 
-  async function start(demo: boolean) {
+  async function start(demo: boolean, typed: { from: string; to: string } = { from: '', to: '' }) {
     if (busy) return
     setBusy(true)
     let begin = from
     let goal = destination
+    let say = ''
     if (demo && !(from && destination)) {
       begin = { name: 'Shahbag', at: DHAKA, live: false }
       goal = DEMO_END
+    }
+    // A name that was typed but not chosen from the list is looked up now, so the journey can start anyway.
+    const near = begin?.at ?? map.current?.center() ?? DHAKA
+    if (!begin && typed.from) {
+      const p = await lookUp(typed.from, near)
+      if (!p) {
+        setNotice('Your start point was not found. Tap it on the map, or use your live location.')
+        pickingRef.current = 'from'
+        return setBusy(false)
+      }
+      begin = { ...p.place, live: false }
     }
     begin ??= await locate()
     if (!begin) {
       pickingRef.current = 'from'
       return setBusy(false)
+    }
+    if (!goal && !demo && typed.to) {
+      const p = await lookUp(typed.to, begin.at)
+      if (p) {
+        goal = p.place
+        if (!p.exact) say = tr('“{q}” is not on the map. Going to the closest match: {p}.', { q: typed.to, p: placeText(goal.name) })
+      } else say = tr('“{q}” is not on the map, so there is no route line. Your vara is counted by the km you travel.', { q: typed.to })
     }
     if (goal && distanceM(begin.at, goal.at) < ARRIVED_M) {
       setNotice('Your start and destination are the same place. Choose another destination.')
@@ -238,14 +258,24 @@ export function App() {
     setBusy(false)
     if (goal && goal !== DEMO_END) setPlaces(withRecent(places, goal))
     const fare = Number(agreed)
-    const offer = goal && quote?.key === quoteKey(begin.at, goal.at) ? suggestion?.fare : undefined
+    // The vara follows the length of the road, from the quote or from the route just found.
+    let offer = goal && quote?.key === quoteKey(begin.at, goal.at) ? suggestion?.fare : undefined
+    if (goal && offer === undefined) {
+      const metres = found ? pathLength(found.path) : roughRoad(begin.at, goal.at)
+      offer = suggestFare(fareRange(metres), community ? paidFor(community, vehicle, begin.at, goal.at, metres)?.paid.mid ?? null : null)
+    }
     const r: ActiveRide = {
-      id: crypto.randomUUID(), vehicle, from: begin.name, destination: goal, agreedFare: fare > 0 ? fare : null, suggestedFare: agreed === null ? offer : undefined,
+      id: crypto.randomUUID(), vehicle, from: begin.name, destination: goal, goal: goal ? undefined : typed.to.slice(0, 80) || undefined, agreedFare: fare > 0 ? fare : null, suggestedFare: agreed === null ? offer : undefined,
       startedAt: Date.now(), endedAt: null, track: newTrack(), demo: onScreen,
     }
     if (!onScreen) keepActive(r)
     follow(r, path)
-    if (goal && !found) setNotice('No road route found, so the line to your destination is straight.')
+    if (say) {
+      setNotice(say)
+      keepNotice.current = Date.now() + 12_000
+      setTimeout(() => setNotice((n) => (n === say ? '' : n)), 12_000)
+    }
+    else if (goal && !found) setNotice('No road route found, so the line to your destination is straight.')
   }
 
   /** The rider is not travelling, or GPS is no use here: carry on from this spot by driving on screen. */
@@ -302,12 +332,12 @@ export function App() {
     keepRiding.current = true
   }
 
-  async function save(fare: number) {
+  async function save(fare: number, share: boolean) {
     const r = ride.current
     if (!r?.endedAt) return
     const end = r.track.last?.at
     const reached = r.destination && (!end || distanceM(end, r.destination.at) < 200)
-    const to = reached ? r.destination!.name : ((end && (await placeName(end))) ?? 'End point')
+    const to = reached ? r.destination!.name : (r.goal ?? (end && (await placeName(end))) ?? 'End point')
     // The start was still being named when the ride began.
     const nameless = r.from === 'Your live location' || r.from === 'Pinned place'
     const near = nameless && r.track.path[0] ? await placeName(r.track.path[0]) : null
@@ -325,7 +355,10 @@ export function App() {
     setTrips(await listTrips().catch(() => []))
     setTrip(done)
     setScreen('summary')
-    if (!done.demo) void lookForLanes(done)
+    if (done.demo) return
+    // One after the other: both change the saved trip.
+    if (share) await tellOthers(done)
+    void lookForLanes(done)
   }
 
   /** Checks the finished ride for lanes the map does not have. Without internet it is simply left for the next look. */
@@ -504,7 +537,7 @@ export function App() {
     }
     const v = tr(r.vehicle === 'tesla' ? 'Bangla Tesla' : 'rickshaw')
     const text = r.demo ? tr('Follow my on-screen journey live:')
-      : `${r.destination && r.destination.name !== 'Pinned place' ? tr('I am in a {v}, going to {p}.', { v, p: inText(placeText(r.destination.name)) }) : tr('I am on the way in a {v}.', { v })} ${tr('Follow my live location:')}`
+      : `${(r.destination?.name ?? r.goal ?? 'Pinned place') !== 'Pinned place' ? tr('I am in a {v}, going to {p}.', { v, p: inText(placeText(r.destination?.name ?? r.goal!)) }) : tr('I am on the way in a {v}.', { v })} ${tr('Follow my live location:')}`
     return { text, url: liveLink(share.id) }
   }
 
@@ -606,7 +639,7 @@ export function App() {
             pics={pics} vehicle={vehicle} onVehicle={setVehicle} from={from} onFrom={chooseStart} locating={locating}
             onPick={(w) => (pickingRef.current = w)} destination={destination} onDestination={chooseDestination}
             near={() => from?.at ?? map.current?.center() ?? DHAKA} suggestion={suggestion} agreed={agreed} onAgreed={setAgreed} busy={busy}
-            onLocate={locate} onStart={() => start(false)} onDemo={() => start(true)}
+            onLocate={locate} onStart={(typed) => start(false, typed)} onDemo={() => start(true)}
             trips={trips} quote={quote} community={community} places={places} onPlaces={setPlaces} onLang={(l) => (setLang(l), setLangState(l))} onHistory={() => setScreen('history')}
           />
         )}

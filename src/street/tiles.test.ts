@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { Local, inside, nearest, signedArea, snapToRoad, type Pt, type Road } from './tiles'
+import { fitRoads, Local, inside, nearest, signedArea, snapToRoad, type Pt, type Road } from './tiles'
 
 const road = (pts: Pt[], o: Partial<Road> = {}): Road => ({ pts, width: 10, kind: 'main', oneway: 0, ...o })
 
@@ -40,5 +40,23 @@ describe('street geometry', () => {
   })
   it('does not snap when no road is mapped nearby', () => {
     expect(snapToRoad([100, 0], 0, [road([[0, 50], [0, -50]])])).toBeNull()
+  })
+})
+
+describe('narrow streets', () => {
+  const house = (x0: number, z0: number, x1: number, z1: number) => ({ ring: [[x0, z0], [x1, z0], [x1, z1], [x0, z1]] as Pt[], height: 6, seed: 0.5 })
+  const row = (gap: number) => Array.from({ length: 10 }, (_, i) => i * 10).flatMap((z) => [house(-gap / 2 - 8, z, -gap / 2, z + 9.5), house(gap / 2, z, gap / 2 + 8, z + 9.5)])
+  const minor = () => road([[0, 0], [0, 100]], { width: 6.5, kind: 'mid' })
+  it('are as wide as the space between the houses', () => {
+    const r = minor()
+    fitRoads([r], row(5))
+    expect(r).toMatchObject({ kind: 'lane' })
+    expect(r.width).toBeCloseTo(3.6)
+  })
+  it('stay as they were in the open, and on big roads', () => {
+    const [open, wide, main] = [minor(), minor(), road([[0, 0], [0, 100]])]
+    fitRoads([open], [])
+    fitRoads([wide, main], row(12))
+    expect([open.width, wide.width, main.width]).toEqual([6.5, 6.5, 10])
   })
 })

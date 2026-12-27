@@ -171,6 +171,8 @@ export class RideMap {
   readonly streets: Streets = {
     lane: (at, heading, reach) => this.street?.lane(at, heading, reach) ?? null,
     kerb: (at) => this.street?.kerb(at) ?? null,
+    // Only the street view shows traffic, so only there does it matter.
+    traffic: () => (this.view === 'street' ? (this.street?.others() ?? []) : []),
   }
 
   private async setLine(id: 'route' | 'trail', path: LngLat[]) {
