@@ -6,15 +6,17 @@ import { placeText, setLang, tr, type Lang } from './lib/i18n'
 import { holdScreen, isPhone, locateOnce, watchGps, type GpsProblem } from './lib/location'
 import { findLanes } from './lib/findLanes'
 import { MIN_LANE_M, takeShortcuts, type Lane } from './lib/lanes'
-import { loadPlaces, mapLink, metresLeft, minutesFor, savePlaces, sendText, withRecent, type Places } from './lib/extras'
+import { loadPlaces, metresLeft, savePlaces, withRecent, type Places } from './lib/extras'
 import { MOODS, moodNow, type Mood } from './street/mood'
 import { paidFor, type Community } from './lib/community'
 import { findRoute, loadCommunity, loadLanes, placeName, sendLanes, sendReport } from './lib/services'
+import { EVERY_S, liveLink, newShare, sendLive, type LiveRide } from './lib/live'
 import { ring } from './lib/sound'
 import { deleteTrip, keepActive, listTrips, loadActive, saveTrip, type ActiveRide, type Trip } from './lib/store'
 import { addFix, newTrack, type Fix } from './lib/tracker'
 import { DHAKA, RideMap, type View } from './map/RideMap'
 import { vehiclePictures } from './map/vehicles'
+import type { Sharing } from './LiveShare'
 import { BellButton, DrivePad, FarePanel, HistoryPanel, HomePanel, inText, RidePanel, SummaryPanel } from './panels'
 
 const ARRIVED_M = 45
@@ -24,8 +26,8 @@ const DEMO_END: Place = { name: 'New Market', at: [90.3838, 23.7333] }
 const DEMO_PATH: LngLat[] = [DHAKA, [90.3957, 23.7326], [90.3869, 23.7325], DEMO_END.at]
 
 const GPS_TEXT: Record<GpsProblem, string> = {
-  denied: 'Location is blocked. Allow location for this site in your browser settings, or choose your start point yourself.',
-  unavailable: 'Your phone could not find its position. Turn on location and move near open sky, or choose your start point yourself.',
+  denied: 'Location access is blocked. Allow location for this site in your browser settings, or choose your start point yourself.',
+  unavailable: 'Your phone could not find your location. Turn on location and move to an open area, or choose your start point yourself.',
 }
 
 const KEYS: Record<string, keyof Controls> = {
@@ -79,6 +81,7 @@ export function App() {
   const [places, setPlacesState] = useState<Places>(loadPlaces)
   const setPlaces = (p: Places) => (savePlaces(p), setPlacesState(p))
   const [, setLangState] = useState<Lang>('en')
+  const [sharing, setSharing] = useState<Sharing>('off')
   const [trip, setTrip] = useState<Trip | null>(null)
 
   const setScreen = (s: Screen) => {
@@ -138,7 +141,7 @@ export function App() {
 
   function onGps(fix: Fix) {
     const result = record(fix)
-    if (result === 'weak') return setNotice('Weak GPS signal. Go near open sky, or tap Drive on screen.')
+    if (result === 'weak') return setNotice('Weak GPS signal. Move to an open area, or tap Drive on screen.')
     setNotice('')
     const r = ride.current
     if (result !== 'moved' || !r) return
@@ -150,6 +153,7 @@ export function App() {
 
   function follow(r: ActiveRide, path: LngLat[] | null) {
     ride.current = r
+    setSharing(r.share ? 'on' : 'off')
     route.current = path
     keepRiding.current = false
     setLive(r)
@@ -274,6 +278,7 @@ export function App() {
   }
 
   function finish(byArrival: boolean) {
+    stopSharing()
     const r = ride.current
     if (!r) return
     // Driving on screen can run faster than the clock, so its length comes from its own readings.
@@ -339,6 +344,7 @@ export function App() {
   }
 
   function closeRide() {
+    stopSharing()
     stop.current()
     if (!ride.current?.demo) keepActive(null)
     ride.current = null
@@ -472,20 +478,58 @@ export function App() {
 
   const left = live?.destination && live.track.last ? metresLeft(live.track.last.at, live.destination.at, route.current) : null
 
-  /** A message for family: only when the rider presses the button, and only to whom they choose. */
-  function tellFamily() {
+  const liveRide = (r: ActiveRide): LiveRide => ({
+    vehicle: r.vehicle, path: r.track.path, heading: r.track.heading, demo: r.demo,
+    to: r.destination ? { name: r.destination.name, at: r.destination.at } : undefined,
+    left: r.destination && r.track.last ? metresLeft(r.track.last.at, r.destination.at, route.current) : undefined,
+  })
+  const push = async () => {
     const r = ride.current
-    const at = r?.track.last?.at
-    if (!r || !at) return Promise.resolve('waiting' as const)
-    const eta = left === null ? null : minutesFor(left, r.vehicle)
-    return sendText([
-      r.destination && r.destination.name !== 'Pinned place'
-        ? tr('I am in a {v}, going to {p}.', { v: tr(r.vehicle === 'tesla' ? 'Bangla Tesla' : 'rickshaw'), p: inText(placeText(r.destination.name)) })
-        : tr('I am on the way in a {v}.', { v: tr(r.vehicle === 'tesla' ? 'Bangla Tesla' : 'rickshaw') }),
-      eta && tr('About {n} minutes left.', { n: eta.low === eta.high ? eta.low : `${eta.low}–${eta.high}` }),
-      tr('Where I am now:'), mapLink(at),
-    ].filter(Boolean).join(' '))
+    if (!r?.share || r.endedAt || !r.track.path.length) return
+    const ok = await sendLive(r.share, liveRide(r))
+    if (ride.current?.share?.id === r.share.id) setSharing(ok ? 'on' : 'failed')
   }
+
+  /** The rider picked an app: from now on their position goes out, and this is the message to send. */
+  function startSharing() {
+    const r = ride.current
+    if (!r || !r.track.path.length) return null
+    const share = r.share ?? newShare()
+    if (!r.share) {
+      const next = (ride.current = { ...r, share })
+      setLive(next)
+      if (!r.demo) keepActive(next)
+      setSharing('on')
+      void push()
+    }
+    const v = tr(r.vehicle === 'tesla' ? 'Bangla Tesla' : 'rickshaw')
+    const text = r.demo ? tr('Follow my on-screen journey live:')
+      : `${r.destination && r.destination.name !== 'Pinned place' ? tr('I am in a {v}, going to {p}.', { v, p: inText(placeText(r.destination.name)) }) : tr('I am on the way in a {v}.', { v })} ${tr('Follow my live location:')}`
+    return { text, url: liveLink(share.id) }
+  }
+
+  function stopSharing() {
+    const r = ride.current
+    setSharing('off')
+    if (!r?.share) return
+    const { share, ...rest } = r
+    ride.current = rest
+    setLive(rest)
+    if (!r.demo) keepActive(rest)
+    // Try once more if the first message is lost; after two hours without news the server ends it anyway.
+    void sendLive(share, null).then((ok) => ok || setTimeout(() => void sendLive(share, null), 5000))
+  }
+
+  const isSharing = !!live?.share
+  useEffect(() => {
+    if (!isSharing) return
+    const t = setInterval(push, EVERY_S * 1000)
+    document.addEventListener('visibilitychange', push)
+    return () => {
+      clearInterval(t)
+      document.removeEventListener('visibilitychange', push)
+    }
+  }, [isSharing])
 
   function changeMood() {
     const next = MOODS[(MOODS.indexOf(mood) + 1) % MOODS.length]
@@ -566,7 +610,7 @@ export function App() {
             trips={trips} quote={quote} community={community} places={places} onPlaces={setPlaces} onLang={(l) => (setLang(l), setLangState(l))} onHistory={() => setScreen('history')}
           />
         )}
-        {screen === 'ride' && live && <RidePanel ride={live} left={left} onFamily={tellFamily} routeLength={routeLength} auto={auto} pace={pace} onAuto={toggleAuto} onPace={changePace} onScreen={driveOnScreen} onEnd={() => finish(false)} />}
+        {screen === 'ride' && live && <RidePanel ride={live} left={left} sharing={sharing} onShare={startSharing} onStopShare={stopSharing} routeLength={routeLength} auto={auto} pace={pace} onAuto={toggleAuto} onPace={changePace} onScreen={driveOnScreen} onEnd={() => finish(false)} />}
         {screen === 'fare' && live && (
           <FarePanel community={community} ride={live} arrived={arrived} onSave={save} onBack={live.demo ? null : backToRide} onDiscard={home} />
         )}

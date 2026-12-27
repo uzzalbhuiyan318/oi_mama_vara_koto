@@ -7,8 +7,10 @@ import './styles.css'
 import { lang } from './lib/i18n'
 import './lib/install'
 import { App } from './App'
+import { Watch } from './Watch'
 
 document.documentElement.lang = lang
-createRoot(document.getElementById('root')!).render(<App />)
+const live = new URLSearchParams(location.search).get('live')
+createRoot(document.getElementById('root')!).render(live === null ? <App /> : <Watch id={live} />)
 
 if (import.meta.env.PROD && 'serviceWorker' in navigator) void navigator.serviceWorker.register('./sw.js').catch(() => {})

@@ -6,7 +6,7 @@ import type { Pt, Road } from './tiles'
 
 /* Background vehicles, for atmosphere only. They are not real traffic. */
 
-const paintMat = new T.MeshLambertMaterial({ vertexColors: true })
+const paintMat = new T.MeshStandardMaterial({ vertexColors: true, roughness: 0.38, metalness: 0.15 })
 
 /** Folds a many-part model into one mesh with the colours stored in its corners. */
 function bake(model: T.Object3D): T.BufferGeometry {
@@ -24,7 +24,8 @@ function bake(model: T.Object3D): T.BufferGeometry {
   return mergeGeometries(parts)
 }
 
-function block(parts: [w: number, h: number, d: number, x: number, y: number, z: number, color: string][], wheels: Pt[], r: number): T.BufferGeometry {
+function block(parts: [w: number, h: number, d: number, x: number, y: number, z: number, color: string][], wheels: Pt[], r: number, extra: [T.BufferGeometry, string][] = []): T.BufferGeometry {
+  // `extra` holds shapes that are not boxes.
   const g = new T.Group()
   const mesh = (geo: T.BufferGeometry, color: string) => {
     const m = new T.Mesh(geo, new T.MeshStandardMaterial({ color }))
@@ -32,16 +33,27 @@ function block(parts: [w: number, h: number, d: number, x: number, y: number, z:
     return m
   }
   for (const [w, h, d, x, y, z, c] of parts) mesh(new T.BoxGeometry(w, h, d), c).position.set(x, y, z)
+  for (const [geo, c] of extra) mesh(geo, c)
+  for (const [x, z] of wheels) mesh(new T.CylinderGeometry(r * 0.55, r * 0.55, 0.24, 12).rotateZ(Math.PI / 2), '#a9adae').position.set(x, r, z)
   for (const [x, z] of wheels) mesh(new T.CylinderGeometry(r, r, 0.22, 14).rotateZ(Math.PI / 2), '#1c2023').position.set(x, r, z)
   return bake(g)
 }
 
-const GLASS = '#33474f'
+const GLASS = '#1c2529'
+/** A body cut from its side view, with rounded edges. Points are [along, height]; the front is at −. */
+function body(side: Pt[], width: number, round: number): T.BufferGeometry {
+  const shape = new T.Shape(side.map(([z, y]) => new T.Vector2(z, y)))
+  const g = new T.ExtrudeGeometry(shape, { depth: width - round * 2, bevelEnabled: true, bevelThickness: round, bevelSize: round, bevelOffset: -round, bevelSegments: 3, curveSegments: 4 })
+  return g.translate(0, 0, -(width - round * 2) / 2).rotateY(-Math.PI / 2)
+}
+const LOW: Pt[] = [[-2.1, 0.32], [-2.12, 0.62], [-2.0, 0.8], [-1.05, 0.95], [1.5, 0.98], [2.05, 0.93], [2.12, 0.6], [2.08, 0.32]]
+const CABIN: Pt[] = [[-1.2, 0.9], [-0.45, 1.42], [0.95, 1.45], [1.75, 0.93]]
+const ROOF: Pt[] = [[-0.5, 1.38], [-0.42, 1.47], [0.95, 1.5], [1.05, 1.4]]
 const car = (c: string) =>
-  block([[1.7, 0.6, 4.1, 0, 0.62, 0, c], [1.5, 0.5, 2.1, 0, 1.16, 0.2, GLASS], [1.52, 0.08, 1.7, 0, 1.44, 0.2, c], [1.5, 0.14, 0.06, 0, 0.72, 2.06, '#c22f2a'], [1.5, 0.14, 0.06, 0, 0.72, -2.06, '#fff3c4']],
-    [[-0.78, -1.3], [0.78, -1.3], [-0.78, 1.3], [0.78, 1.3]], 0.32)
+  block([[1.34, 0.12, 0.05, 0, 0.78, 2.11, '#8f1f1c'], [0.3, 0.13, 0.05, 0.6, 0.7, -2.1, '#fff8e0'], [0.3, 0.13, 0.05, -0.6, 0.7, -2.1, '#fff8e0'], [0.5, 0.12, 0.03, 0, 0.55, 2.13, '#e9e9e2'], [1.6, 0.1, 0.05, 0, 0.4, 2.12, '#25282a'], [0.16, 0.1, 0.16, 0.92, 1.0, -0.75, c], [0.16, 0.1, 0.16, -0.92, 1.0, -0.75, c]],
+    [[-0.76, -1.32], [0.76, -1.32], [-0.76, 1.32], [0.76, 1.32]], 0.32, [[body(LOW, 1.74, 0.1), c], [body(CABIN, 1.52, 0.09), '#1c2529'], [body(ROOF, 1.42, 0.04), c]])
 const bus = () =>
-  block([[2.4, 1.0, 8.6, 0, 1.05, 0, '#c8322b'], [2.36, 0.9, 8.4, 0, 1.95, 0, GLASS], [2.4, 0.5, 8.6, 0, 2.6, 0, '#f3efe4'], [2.44, 0.16, 8.64, 0, 1.5, 0, '#ffc928'], [2.0, 0.2, 0.06, 0, 0.9, 4.33, '#ffdb70']],
+  block([[2.4, 1.0, 8.6, 0, 1.05, 0, '#93352e'], [2.36, 0.9, 8.4, 0, 1.95, 0, GLASS], [2.4, 0.45, 8.6, 0, 2.6, 0, '#cfc9bb'], [2.0, 0.08, 7.6, 0, 2.86, 0, '#a9a498'], [2.43, 0.12, 8.63, 0, 1.5, 0, '#c9a245'], ...[-3.6, -2.4, -1.2, 0, 1.2, 2.4, 3.6].map((z): [number, number, number, number, number, number, string] => [2.41, 0.9, 0.12, 0, 1.95, z, '#93352e']), [2.0, 0.2, 0.06, 0, 0.9, 4.33, '#ffdb70']],
     [[-1.1, -2.8], [1.1, -2.8], [-1.1, 2.6], [1.1, 2.6]], 0.5)
 const cng = () =>
   block([[1.25, 0.75, 1.5, 0, 0.75, 0.45, '#2c8a45'], [0.9, 0.7, 0.8, 0, 0.72, -0.75, '#2c8a45'], [1.2, 0.62, 1.9, 0, 1.42, 0.15, GLASS], [1.3, 0.12, 2.1, 0, 1.78, 0.15, '#237339'], [1.0, 0.3, 0.05, 0, 0.9, 1.21, '#ffc928']],

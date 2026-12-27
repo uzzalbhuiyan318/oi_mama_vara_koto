@@ -1,0 +1,3 @@
+Photo textures by Poly Haven (polyhaven.com, formerly Texture Haven and HDRI Haven), licence CC0 1.0 (public domain):
+rock_05, forrest_ground_03, aerial_grass_rock, sandstone_cracks, bark_brown_02, abandoned_tank_farm_02.
+Taken from the npm package aframe-enviropacks, then recoloured and made smaller for this app.

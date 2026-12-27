@@ -7,6 +7,7 @@ import { paidFor, type Community, type Paid } from './lib/community'
 import { byMonth, minutesFor, recentOf, share as part, type Places } from './lib/extras'
 import { install, installState, onInstallChange } from './lib/install'
 import { MIN_TRIPS } from './lib/lanes'
+import { LiveShare, type Sharing } from './LiveShare'
 import { SocialShare } from './SocialShare'
 import { reportOf, searchPlaces, searchPlacesBackup } from './lib/services'
 import type { Quote, Start } from './App'
@@ -92,7 +93,7 @@ function PlaceSearch({ id, near, onPick, onFocus }: { id: string; near(): LngLat
       <input id={id} onFocus={onFocus} type="search" enterKeyHint="search" onKeyDown={onEnter} placeholder={tr('Search, or tap the map')} autoComplete="off" value={q} onChange={(e) => setQ(e.target.value)} />
       <div aria-live="polite">
         {state === 'busy' && <p className="hint">{tr('Searching…')}</p>}
-        {state === 'failed' && <p className="hint">{tr('Search did not answer.')} <button type="button" className="link" onClick={searchNow}>{tr('Search again')}</button> {tr('or tap the map.')}</p>}
+        {state === 'failed' && <p className="hint">{tr('Search is not responding.')} <button type="button" className="link" onClick={searchNow}>{tr('Search again')}</button> {tr('or tap the map.')}</p>}
         {state === 'done' && !found.length && <p className="hint">{tr('No place found. Try another spelling, or tap the map.')}</p>}
       </div>
       {found.length > 0 && <p className="pick">{tr('Tap your place to choose it:')}</p>}
@@ -115,7 +116,7 @@ function PlaceSearch({ id, near, onPick, onFocus }: { id: string; near(): LngLat
 /** What to expect before getting in, so nobody has to guess. */
 function VaraGuide({ quote, vehicle, trips, destination, community }: { community: Community | null; quote: Quote; vehicle: VehicleType; trips: Trip[]; destination: Place | null }) {
   const dialog = useRef<HTMLDialogElement>(null)
-  if (quote.metres === null) return <p className="hint" role="status">{tr('Working out the vara…')}</p>
+  if (quote.metres === null) return <p className="hint" role="status">{tr('Calculating the vara…')}</p>
   const official = quote.inDhaka ? fareRange(quote.metres) : null
   const others = community && paidFor(community, vehicle, quote.from, quote.to, quote.metres)
   const own = ownRange(trips, vehicle, quote.metres)
@@ -152,7 +153,7 @@ function VaraGuide({ quote, vehicle, trips, destination, community }: { communit
         </p>
       )}
       {community && !others && <p className="hint">{tr('No shared varas here yet. Share yours after the ride.')}</p>}
-      {own && <p>{tr('You paid {t} on similar trips', { t: takaRange(own) })}</p>}
+      {own && <p>{tr('You paid {t} for similar trips', { t: takaRange(own) })}</p>}
       <button type="button" className="show" onClick={() => dialog.current?.showModal()}>{tr('Show to mama')}</button>
       <dialog ref={dialog} onClick={(e) => e.target === e.currentTarget && e.currentTarget.close()}>
         <div className="mama">
@@ -241,7 +242,7 @@ export function HomePanel(p: {
           </p>
         ) : (
           <>
-            <button type="button" className="live" disabled={p.locating} onClick={p.onLocate}>{tr(p.locating ? 'Finding you…' : 'Use my live location')}</button>
+            <button type="button" className="live" disabled={p.locating} onClick={p.onLocate}>{tr(p.locating ? 'Finding your location…' : 'Use my live location')}</button>
             {typing
               ? <PlaceSearch id="from" near={p.near} onFocus={() => p.onPick('from')} onPick={(d) => p.onFrom({ ...d, live: false })} />
               : <button type="button" className="link" onClick={() => (p.onPick('from'), setTyping(true))}>{tr('Choose another start point')}</button>}
@@ -264,13 +265,13 @@ export function HomePanel(p: {
         )}
       </div>
       <div className="field agreed">
-        <label htmlFor="agreed">{tr('Agreed vara')} {(!p.suggestion || p.agreed === null) && <small>{tr(p.suggestion ? 'suggested' : 'optional')}</small>}</label>
+        <label htmlFor="agreed">{tr(p.agreed ? 'Your vara' : 'Average vara')} {(!p.suggestion || p.agreed === null) && <small>{tr(p.suggestion ? 'estimate' : 'optional')}</small>}</label>
         <span className="money">৳<input id="agreed" inputMode="numeric" maxLength={5} placeholder="0" value={p.agreed ?? p.suggestion?.fare ?? ''} onChange={(e) => p.onAgreed(e.target.value.replace(/\D/g, ''))} /></span>
         {p.suggestion && p.quote?.metres != null && (
           <p className="hint" role="status">
             {tr(p.quote.inDhaka ? 'Government vara {t}.' : 'Estimate from the Dhaka government vara {t}.', { t: takaRange(fareRange(p.quote.metres)) })}{' '}
             {p.suggestion.paid ? tr('Earlier riders usually paid {t} ({n} trips).', { t: taka(p.suggestion.paid.mid), n: p.suggestion.paid.count }) : tr('No earlier riders have shared their vara here yet.')}{' '}
-            {tr('Change it if you agree another vara.')}
+            {tr('If you settle on a different vara, type it here.')}
           </p>
         )}
       </div>
@@ -288,7 +289,7 @@ export function HomePanel(p: {
         <p className="range" role="status">
           {p.quote?.metres != null
             ? <><span>{tr('Vara range')}</span><strong className="price">{takaRange(fareRange(p.quote.metres))}</strong></>
-            : <span className="hint">{tr(p.quote ? 'Working out the vara…' : 'Choose your start point and destination to see the vara range.')}</span>}
+            : <span className="hint">{tr(p.quote ? 'Calculating the vara…' : 'Choose your start point and destination to see the vara range.')}</span>}
         </p>
         <button className="main" disabled={p.busy}>{tr(p.busy ? 'Getting ready…' : 'Start journey')}</button>
       </div>
@@ -329,23 +330,8 @@ export function DrivePad({ onPress, onBell }: { onPress(k: keyof Controls, on: b
   )
 }
 
-const FAMILY: Record<string, string> = {
-  waiting: 'Waiting for your GPS position. Try again in a moment.', copied: 'Copied. Paste it in a message.', failed: 'It could not be shared on this device.',
-}
-
-function Safety({ onFamily }: { onFamily(): Promise<string> }) {
-  const [said, setSaid] = useState('')
-  return (
-    <div className="safety">
-      <button type="button" onClick={async () => setSaid(FAMILY[await onFamily()] ?? '')}>{tr('Tell family where I am')}</button>
-      <a href="tel:999" aria-label={tr('Call 999, emergency')}>{tr('Emergency 999')}</a>
-      {said && <p className="hint" role="status">{tr(said)}</p>}
-    </div>
-  )
-}
-
-export function RidePanel({ left, onFamily, ride, routeLength, auto, pace, onAuto, onPace, onScreen, onEnd }: {
-  left: number | null; onFamily(): Promise<string>
+export function RidePanel({ left, sharing, onShare, onStopShare, ride, routeLength, auto, pace, onAuto, onPace, onScreen, onEnd }: {
+  left: number | null; sharing: Sharing; onShare(): { text: string; url: string } | null; onStopShare(): void
   ride: ActiveRide; routeLength: number | null; auto: boolean; pace: number
   onAuto(): void; onPace(n: number): void; onScreen(): void; onEnd(): void
 }) {
@@ -381,7 +367,7 @@ export function RidePanel({ left, onFamily, ride, routeLength, auto, pace, onAut
         {[
           tr('From {p}', { p: inText(placeText(ride.from)) }),
           routeLength && tr('route is about {d}', { d: formatDistance(routeLength) }),
-          ride.agreedFare ? tr('agreed vara {t}', { t: taka(ride.agreedFare) }) : ride.suggestedFare && tr('suggested vara {t}', { t: taka(ride.suggestedFare) }),
+          ride.agreedFare ? tr('your vara {t}', { t: taka(ride.agreedFare) }) : ride.suggestedFare && tr('average vara {t}', { t: taka(ride.suggestedFare) }),
         ].filter(Boolean).join(', ')}
       </p>
       {ride.demo ? (
@@ -395,7 +381,7 @@ export function RidePanel({ left, onFamily, ride, routeLength, auto, pace, onAut
       ) : (
         <p className="hint">{tr('The vehicle moves when you move. Keep this screen open.')} <button className="link" onClick={onScreen}>{tr('Drive on screen')}</button></p>
       )}
-      {!ride.demo && <Safety onFamily={onFamily} />}
+      <LiveShare demo={ride.demo} sharing={sharing} onStart={onShare} onStop={onStopShare} />
       <button className="main" onClick={onEnd}>{tr('End journey')}</button>
     </section>
   )
@@ -451,7 +437,14 @@ export function FarePanel({ community, ride, arrived, onSave, onBack, onDiscard 
   )
 }
 
-const when = (t: number) => new Date(t).toLocaleString(lang === 'bn' ? 'bn-BD' : 'en-GB', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', hour12: true })
+const PART = ['রাত', 'ভোর', 'সকাল', 'দুপুর', 'বিকেল', 'সন্ধ্যা', 'রাত']
+const when = (t: number) => {
+  const d = new Date(t)
+  if (lang !== 'bn') return d.toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', hour12: true })
+  // Bangla names the part of the day where English has am and pm.
+  const h = d.getHours()
+  return `${d.toLocaleDateString('bn-BD', { day: 'numeric', month: 'long' })}, ${PART[[4, 6, 12, 15, 18, 20].filter((x) => h >= x).length]} ${bnDigits(`${h % 12 || 12}:${String(d.getMinutes()).padStart(2, '0')}`)}`
+}
 
 /** Sharing a fare is always the rider's own choice, one trip at a time. */
 function TellOthers({ trip, onTell }: { trip: Trip; onTell(): Promise<boolean> }) {

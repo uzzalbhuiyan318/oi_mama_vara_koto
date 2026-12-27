@@ -6,10 +6,10 @@ import { savePicture, sharePicture, tripPicture } from './lib/shareCard'
 import type { Trip } from './lib/store'
 import { tripLine, tripLink } from './lib/tripLink'
 
-interface App { name: string; icon?: string; color: string; dark?: boolean; mark?: string; phone?: boolean; link?(url: string, text: string): string }
+export interface App { name: string; icon?: string; color: string; dark?: boolean; mark?: string; phone?: boolean; link?(url: string, text: string): string }
 const e = encodeURIComponent
 /* With `link` the post opens ready written. The others take no posts from websites, only a picture. */
-const APPS: App[] = [
+export const APPS: App[] = [
   { name: 'Facebook', icon: siFacebook.path, color: '#0866ff', link: (u) => `https://www.facebook.com/sharer/sharer.php?u=${e(u)}` },
   { name: 'Messenger', icon: siMessenger.path, color: '#0866ff', phone: true, link: (u) => `fb-messenger://share/?link=${e(u)}` },
   { name: 'WhatsApp', icon: siWhatsapp.path, color: '#128c4b', link: (u, t) => `https://wa.me/?text=${e(`${t}\n${u}`)}` },
@@ -23,6 +23,15 @@ const APPS: App[] = [
   { name: 'Viber', icon: siViber.path, color: '#7360f2', phone: true, link: (u, t) => `viber://forward?text=${e(`${t}\n${u}`)}` },
   { name: 'Snapchat', icon: siSnapchat.path, color: '#fffc00', dark: true },
 ]
+
+export function AppFace({ app: a }: { app: App }) {
+  return (
+    <>
+      <i style={{ background: a.color, color: a.dark ? '#14282d' : '#fff' }}>{a.icon ? <svg viewBox="0 0 24 24" width="24" height="24" fill="currentColor" aria-hidden="true"><path d={a.icon} /></svg> : a.mark}</i>
+      {a.name}
+    </>
+  )
+}
 
 export function SocialShare({ trip, pic, verdict }: { trip: Trip; pic?: string; verdict: string }) {
   const [names, setNames] = useState(true)
@@ -58,12 +67,7 @@ export function SocialShare({ trip, pic, verdict }: { trip: Trip; pic?: string; 
       <button className="main" disabled={!file} onClick={() => picture()}>{tr(file ? 'Share picture' : 'Making the picture…')}</button>
       <ul>
         {APPS.filter((a) => !a.phone || isPhone()).map((a) => {
-          const face = (
-            <>
-              <i style={{ background: a.color, color: a.dark ? '#14282d' : '#fff' }}>{a.icon ? <svg viewBox="0 0 24 24" width="24" height="24" fill="currentColor" aria-hidden="true"><path d={a.icon} /></svg> : a.mark}</i>
-              {a.name}
-            </>
-          )
+          const face = <AppFace app={a} />
           return (
             <li key={a.name}>
               {a.link

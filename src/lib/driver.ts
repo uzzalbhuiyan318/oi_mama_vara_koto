@@ -173,6 +173,14 @@ export class GpsFollower extends Vehicle {
   private turned = false
   private every = 1.2 // seconds between positions
   private age = 0
+  private far = 90
+  private jump = 60
+
+  /** `slow` is for watching someone else's ride: a batch of positions every that many seconds. */
+  constructor(at: LngLat, headingDeg: number, vehicle: VehicleType, streets: Streets, private slow = 0) {
+    super(at, headingDeg, vehicle, streets)
+    if (slow) [this.every, this.far, this.jump] = [slow, 450, 200]
+  }
 
   push(at: LngLat, headingDeg: number) {
     const raw = this.local.fromLngLat(at)
@@ -180,7 +188,7 @@ export class GpsFollower extends Vehicle {
     const from = this.crumbs.at(-1) ?? this.body.p
     const gap = Math.hypot(p[0] - from[0], p[1] - from[1])
     // The first position, or one after a long silence: appear there instead of racing across the city.
-    if (!this.started || gap > 60) {
+    if (!this.started || gap > this.jump) {
       this.started = true
       this.body.p = p
       this.body.v = 0
@@ -195,7 +203,7 @@ export class GpsFollower extends Vehicle {
       const h = Math.atan2(p[0] - from[0], -(p[1] - from[1]))
       if (Math.abs(wrap(h - this.body.heading)) > 1) this.body.heading = h
     }
-    if (this.age < 8) this.every += (Math.max(0.8, this.age) - this.every) * 0.5
+    if (!this.slow && this.age < 8) this.every += (Math.max(0.8, this.age) - this.every) * 0.5
     this.age = 0
     this.crumbs.push(p)
   }
@@ -213,7 +221,7 @@ export class GpsFollower extends Vehicle {
     }
     if (!this.crumbs.length) return b.step(dt, 0, 0)
     const line = new Track2D([b.p, ...this.crumbs])
-    if (line.length > 90) {
+    if (line.length > this.far) {
       // Far behind, for example after the screen was off.
       b.p = this.crumbs.pop()!
       this.crumbs = []

@@ -1,6 +1,8 @@
 import * as T from 'three'
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import * as tex from './textures'
-import { inArea, nearest, type Area, type Building, type Pt, type Road, type StreetTile } from './tiles'
+import { clearOfRoads } from './trim'
+import { inArea, nearest, signedArea, type Area, type Building, type Pt, type Road, type StreetTile } from './tiles'
 
 export const CELL = 140
 const Y = { green: -0.05, water: -0.03, walk: 0, kerb: 0.04, road: 0.08, mark: 0.12 }
@@ -85,14 +87,38 @@ export function* walk(pts: Pt[], step: number, start = step / 2): Generator<{ at
 }
 
 const TINTS = {
-  plaster: ['#f3e3c3', '#f0c9a4', '#cfe3d2', '#c5d9e6', '#f2c6c4', '#efe9dc', '#e6d58f', '#d9cfe6'],
-  brick: ['#c56a4c', '#b65c45', '#cc7f5f'],
-  glass: ['#dcecf0', '#c9dfe8', '#e6eeee'],
+  plaster: ['#e9dfc9', '#dcc9ac', '#cfd2c6', '#c8cfd3', '#dcc3b8', '#e4dfd4', '#d8caa0', '#bdb8ae'],
+  brick: ['#ffffff', '#e8dcd4', '#f3e9e0'],
+  glass: ['#ffffff', '#e6ebee', '#f2efe8'],
 }
 const FACADES = ['plaster', 'brick', 'glass'] as const
 
 interface Cell { roads: Road[]; buildings: Building[]; names: string }
 const cellKey = (x: number, z: number) => `${Math.floor(x / CELL)},${Math.floor(z / CELL)}`
+
+/** A tree top: leafy cards pointing every way, lit as if it were round. */
+function canopy(): T.BufferGeometry {
+  const parts: T.BufferGeometry[] = []
+  const n = 11
+  for (let i = 0; i < n; i++) {
+    const y = 1 - (2 * (i + 0.5)) / n
+    const [a, r] = [i * 2.4, Math.sqrt(1 - y * y)]
+    const out = new T.Vector3(Math.cos(a) * r, y, Math.sin(a) * r)
+    const card = new T.PlaneGeometry(1.6, 1.6)
+    card.rotateZ(i * 1.7)
+    card.lookAt(new T.Vector3(out.x + Math.sin(i * 5) * 0.8, out.y * 0.6 + 0.5, out.z + Math.cos(i * 3) * 0.8))
+    card.translate(out.x * 0.55, out.y * 0.5, out.z * 0.55)
+    const [pos, nor] = [card.attributes.position, card.attributes.normal]
+    for (let k = 0; k < 4; k++) {
+      const v = new T.Vector3().fromBufferAttribute(pos, k)
+      v.y += 0.35
+      v.normalize()
+      nor.setXYZ(k, v.x, v.y, v.z)
+    }
+    parts.push(card)
+  }
+  return mergeGeometries(parts)
+}
 
 export class City {
   readonly group = new T.Group()
@@ -104,34 +130,37 @@ export class City {
   private shape
 
   constructor() {
-    const std = (o: T.MeshLambertMaterialParameters) => new T.MeshLambertMaterial(o)
-    const shops = tex.shops()
+    const std = (o: T.MeshStandardMaterialParameters) => new T.MeshStandardMaterial({ roughness: 0.92, metalness: 0, ...o })
+    const wall = (k: tex.Facade) => std({
+      map: tex.facade(k), bumpMap: tex.facadeRelief(k), bumpScale: k === 'glass' ? 1 : 5, vertexColors: true, roughness: k === 'glass' ? 0.35 : 0.9,
+      emissive: '#ffffff', emissiveMap: tex.litWindows(k), emissiveIntensity: 0,
+    })
+    const [shops, bumps] = [tex.shops(), new T.Vector2(0.4, 0.4)]
     this.mat = {
-      road: std({ map: tex.asphalt() }),
-      walk: std({ map: tex.bricks() }),
+      road: std({ map: tex.asphalt(), normalMap: tex.roadBumps(), normalScale: bumps }),
+      dust: std({ map: tex.dust(), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 }),
+      walk: std({ map: tex.slabs() }),
       kerb: std({ map: tex.kerb() }),
-      dirt: std({ color: '#b39a78' }),
-      mark: std({ color: '#f4f4ee' }),
-      green: std({ color: '#6fae4c' }),
-      water: std({ color: '#4f9fb5' }),
-      plaster: std({ map: tex.facade('plaster'), vertexColors: true, emissive: '#ffffff', emissiveMap: tex.litWindows('plaster'), emissiveIntensity: 0 }),
-      brick: std({ map: tex.facade('brick'), vertexColors: true, emissive: '#ffffff', emissiveMap: tex.litWindows('brick'), emissiveIntensity: 0 }),
-      glass: std({ map: tex.facade('glass'), vertexColors: true, emissive: '#ffffff', emissiveMap: tex.litWindows('glass'), emissiveIntensity: 0 }),
+      dirt: std({ map: tex.earth(), normalMap: tex.earthBumps(), color: '#e8e2d8' }),
+      mark: std({ color: '#cfcbbd', transparent: true, opacity: 0.72 }),
+      green: std({ map: tex.grass() }),
+      water: std({ color: '#4c5f57', roughness: 0.12 }),
+      plaster: wall('plaster'), brick: wall('brick'), glass: wall('glass'),
       shop: std({ map: shops, emissive: '#ffffff', emissiveMap: shops, emissiveIntensity: 0 }),
+      home: std({ map: tex.homes(), vertexColors: true }),
       lamp: new T.MeshBasicMaterial({ color: '#ffe2a8', fog: false, visible: false }),
       pool: new T.MeshBasicMaterial({ map: tex.glow(), blending: T.AdditiveBlending, transparent: true, depthWrite: false, fog: false, visible: false }),
-      roof: std({ vertexColors: true }),
-      concrete: std({ color: '#c3beb3' }),
-      bark: std({ color: '#7a5a3f' }),
-      leaf: std({ color: '#ffffff' }),
-      steel: std({ color: '#8f989c' }),
-      tank: std({ color: '#23282c' }),
-      wire: new T.LineBasicMaterial({ color: '#1f262b' }),
+      roof: std({ map: tex.concrete(), vertexColors: true }),
+      concrete: std({ map: tex.concrete(), color: '#aeaaa2' }),
+      bark: std({ map: tex.bark() }),
+      leaf: std({ map: tex.leaves(), alphaTest: 0.45, side: T.DoubleSide, roughness: 0.75 }),
+      steel: std({ color: '#7d8284', roughness: 0.6, metalness: 0.4 }),
+      tank: std({ color: '#1d2022', roughness: 0.5 }),
+      wire: new T.LineBasicMaterial({ color: '#23282b' }),
     }
-    const crown = new T.IcosahedronGeometry(1, 1)
     this.shape = {
-      trunk: new T.CylinderGeometry(0.14, 0.2, 1, 6).translate(0, 0.5, 0),
-      crown,
+      trunk: new T.CylinderGeometry(0.12, 0.2, 1, 8).translate(0, 0.5, 0),
+      crown: canopy(),
       pole: new T.CylinderGeometry(0.11, 0.15, 8, 6).translate(0, 4, 0),
       lamp: new T.BoxGeometry(0.6, 0.12, 0.26),
       pool: new T.CircleGeometry(6.5, 24).rotateX(-Math.PI / 2),
@@ -146,8 +175,10 @@ export class City {
     this.mat.shop.emissiveIntensity = on * 0.75
     this.mat.lamp.visible = this.mat.pool.visible = on > 0
     this.mat.pool.color.setScalar(on * 0.42)
-    this.mat.road.color.set(wet ? '#8d979d' : '#ffffff')
-    this.mat.walk.color.set(wet ? '#a9aeb0' : '#ffffff')
+    this.mat.road.color.set(wet ? '#9a9ea2' : '#ffffff')
+    if ('roughness' in this.mat.road) this.mat.road.roughness = wet ? 0.28 : 0.92
+    this.mat.walk.color.set(wet ? '#9a9c9c' : '#ffffff')
+    if ('roughness' in this.mat.walk) this.mat.walk.roughness = wet ? 0.45 : 0.92
   }
 
   private cell(k: string) {
@@ -207,6 +238,26 @@ export class City {
     }
   }
 
+  /** For slow phones: the same street and pictures with much cheaper light. */
+  simplify() {
+    const swap = new Map<T.Material, T.Material>()
+    for (const [k, m] of Object.entries(this.mat)) {
+      if (!(m instanceof T.MeshStandardMaterial)) continue
+      const plain = new T.MeshLambertMaterial({
+        map: m.map, color: m.color, vertexColors: m.vertexColors, emissive: m.emissive, emissiveMap: m.emissiveMap, emissiveIntensity: m.emissiveIntensity,
+        transparent: m.transparent, opacity: m.opacity, alphaTest: m.alphaTest, side: m.side, depthWrite: m.depthWrite, polygonOffset: m.polygonOffset, polygonOffsetFactor: m.polygonOffsetFactor,
+      })
+      swap.set(m, plain)
+      ;(this.mat as Record<string, T.Material>)[k] = plain
+      m.normalMap?.dispose()
+      m.bumpMap?.dispose()
+      m.dispose()
+    }
+    this.group.traverse((o) => {
+      if (o instanceof T.Mesh) o.material = swap.get(o.material) ?? o.material
+    })
+  }
+
   private walls(ring: Pt[], y0: number, y1: number, g: Geo, perBay: number, tint?: T.Color, shift = 0) {
     let area = 0
     for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) area += ring[j][0] * ring[i][1] - ring[i][0] * ring[j][1]
@@ -223,6 +274,48 @@ export class City {
         [(b[1] - a[1]) / l, 0, -(b[0] - a[0]) / l],
         [[shift, v0], [shift + u, v0], [shift + u, v1], [shift, v1]], tint,
       )
+    }
+  }
+
+  /** Parapet, floor edges and balconies: the parts that make a wall look built and not painted. */
+  private details(b: Building, g: Geo, tint: T.Color, balconies: boolean) {
+    const r = signedArea(b.ring) > 0 ? b.ring : [...b.ring].reverse()
+    const pale = tint.clone().multiplyScalar(0.92)
+    // A box on the wall: from u0 to u1 along it, out by `deep`.
+    const shelf = (a: Pt, d: Pt, u0: number, u1: number, y0: number, y1: number, deep: number, c: T.Color) => {
+      const n: Pt = [d[1], -d[0]]
+      const q = (u: number, o: number, y: number) => [a[0] + d[0] * u + n[0] * o, y, a[1] + d[1] * u + n[1] * o]
+      const uv = (w: number, h: number) => [[0, 0], [w / 4, 0], [w / 4, h / 4], [0, h / 4]]
+      const w = u1 - u0
+      g.quad([q(u1, deep, y0), q(u0, deep, y0), q(u0, deep, y1), q(u1, deep, y1)], [n[0], 0, n[1]], uv(w, y1 - y0), c)
+      g.quad([q(u0, 0, y1), q(u1, 0, y1), q(u1, deep, y1), q(u0, deep, y1)], UP, uv(w, deep), c)
+      if (deep > 0.5) g.quad([q(u0, deep, y0), q(u1, deep, y0), q(u1, 0, y0), q(u0, 0, y0)], [0, -1, 0], uv(w, deep), c)
+      if (deep < 0.1) return // a thin railing: its ends do not show
+      g.quad([q(u0, deep, y0), q(u0, 0, y0), q(u0, 0, y1), q(u0, deep, y1)], [-d[0], 0, -d[1]], uv(deep, y1 - y0), c)
+      g.quad([q(u1, 0, y0), q(u1, deep, y0), q(u1, deep, y1), q(u1, 0, y1)], [d[0], 0, d[1]], uv(deep, y1 - y0), c)
+    }
+    for (let i = 0; i < r.length; i++) {
+      const [a, z] = [r[i], r[(i + 1) % r.length]]
+      const l = Math.hypot(z[0] - a[0], z[1] - a[1])
+      if (l < 1.2) continue
+      const d: Pt = [(z[0] - a[0]) / l, (z[1] - a[1]) / l]
+      const n: Pt = [d[1], -d[0]]
+      shelf(a, d, 0, l, b.height - 0.15, b.height + 0.8, 0.12, pale)
+      // Inside of the parapet, seen from higher roofs only, is left out.
+      const middle: Pt = [(a[0] + z[0]) / 2 + n[0] * 3, (a[1] + z[1]) / 2 + n[1] * 3]
+      const street = this.roadsNear(middle, 14).some((q) => nearest(middle, q.pts).d < q.width / 2 + 7)
+      if (!street || !balconies || l < 5) continue
+      const bays = Math.max(1, Math.round(l / 3.3))
+      const top = Math.min(7, Math.round((b.height - 3.4) / 3.2))
+      for (let f = 0; f < top; f++) {
+        const y = 3.4 + f * ((b.height - 3.4) / Math.max(1, Math.round((b.height - 3.4) / 3.2)))
+        for (let k = 0; k < bays; k++) {
+          if ((k + Math.floor(b.seed * 10)) % 3 !== 0) continue
+          const [u0, u1] = [(k / bays) * l + 0.25, ((k + 1) / bays) * l - 0.25]
+          shelf(a, d, u0, u1, y - 0.1, y + 0.06, 1.05, pale)
+          shelf([a[0] + n[0] * 0.97, a[1] + n[1] * 0.97], d, u0, u1, y + 0.06, y + 0.95, 0.08, b.seed > 0.5 ? tint : pale)
+        }
+      }
     }
   }
 
@@ -269,8 +362,7 @@ export class City {
     for (const g of [...this.built.values(), ...this.tileMeshes]) this.drop(g)
     for (const s of Object.values(this.shape)) s.dispose()
     for (const m of Object.values(this.mat)) {
-      if ('map' in m) (m.map as T.Texture | null)?.dispose()
-      if ('emissiveMap' in m) (m.emissiveMap as T.Texture | null)?.dispose()
+      for (const t of Object.values(m)) if (t instanceof T.Texture) t.dispose()
       m.dispose()
     }
   }
@@ -283,10 +375,16 @@ export class City {
     const rnd = () => (s = (s * 16807) % 2147483647) / 2147483647
     const put = (m: T.Object3D | null) => m && out.add(m)
 
-    const g = { road: new Geo(), walk: new Geo(), kerb: new Geo(), dirt: new Geo(), mark: new Geo(), roof: new Geo(), shop: new Geo(), plaster: new Geo(), brick: new Geo(), glass: new Geo() }
+    const g = { road: new Geo(), walk: new Geo(), kerb: new Geo(), dirt: new Geo(), dust: new Geo(), home: new Geo(), mark: new Geo(), roof: new Geo(), shop: new Geo(), plaster: new Geo(), brick: new Geo(), glass: new Geo() }
     const roads = cell?.roads ?? []
-    const buildings = cell?.buildings ?? []
     const near = this.roadsNear([(cx + 0.5) * CELL, (cz + 0.5) * CELL], CELL * 0.55)
+    const buildings = (cell?.buildings ?? []).flatMap((b) => {
+      const [xs, zs] = [b.ring.map((q) => q[0]), b.ring.map((q) => q[1])]
+      const [x, z] = [(Math.min(...xs) + Math.max(...xs)) / 2, (Math.min(...zs) + Math.max(...zs)) / 2]
+      const reach = Math.max(30, (Math.max(...xs) - Math.min(...xs)) / 2 + 12, (Math.max(...zs) - Math.min(...zs)) / 2 + 12)
+      const ring = clearOfRoads(b.ring, this.roadsNear([x, z], reach))
+      return ring ? [{ ...b, ring }] : []
+    })
     const clear = (p: Pt, gap: number) => near.every((r) => nearest(p, r.pts).d > r.width / 2 + gap)
     const boxes = buildings.map((b) => {
       const [xs, zs] = [b.ring.map((q) => q[0]), b.ring.map((q) => q[1])]
@@ -307,19 +405,22 @@ export class City {
         geo.quad(c.map((q) => [q[0], y, q[1]]), UP, [uv(c[0], 0, 0), uv(c[1], 0, 1), uv(c[2], l, 1), uv(c[3], l, 0)])
       }
       const h = r.width / 2
-      const ground = (p: Pt) => [p[0] / 14, p[1] / 14]
+      const ground = (p: Pt) => [p[0] / 9, p[1] / 9]
       for (let i = 1; i < r.pts.length; i++) {
         if (!mine(lerp(r.pts[i - 1], r.pts[i], 0.5))) continue
         if (r.kind === 'path') {
-          strip(g.dirt, i, -h, h, Y.walk + 0.02, ground)
+          strip(g.dirt, i, -h, h, Y.walk + 0.02, (p) => [p[0] / 5, p[1] / 5])
           continue
         }
         if (r.kind !== 'lane') {
           const w = h + (r.kind === 'main' ? 3.4 : 2)
-          strip(g.walk, i, -w, w, Y.walk, (p) => [p[0] / 2.2, p[1] / 2.2])
-          strip(g.kerb, i, -h - 0.35, h + 0.35, Y.kerb, (_p, l) => [l / 1.8, 0.5])
+          strip(g.walk, i, -w, w, Y.walk, (p) => [p[0] / 3.2, p[1] / 3.2])
+          strip(g.kerb, i, -h - 0.22, h + 0.22, Y.kerb, (_p, l) => [l / 4, 0.5])
         }
         strip(g.road, i, -h, h, Y.road, ground)
+        const d = Math.min(1.5, h * 0.55)
+        strip(g.dust, i, -h, -h + d, Y.road + 0.015, (_p, l, edge) => [l / 6 + i * 0.37, edge])
+        strip(g.dust, i, h - d, h, Y.road + 0.015, (_p, l, edge) => [l / 6 + i * 0.61, 1 - edge])
       }
       if (r.kind === 'main' || (r.kind === 'mid' && r.width > 8)) {
         const length = r.pts.slice(1).reduce((a, q, i) => a + Math.hypot(q[0] - r.pts[i][0], q[1] - r.pts[i][1]), 0)
@@ -366,13 +467,19 @@ export class City {
 
     const tanks: { at: Pt; y: number }[] = []
     for (const b of buildings) {
-      const kind = b.height > 24 ? (b.seed > 0.45 ? 'glass' : 'plaster') : FACADES[b.seed > 0.66 ? 1 : 0]
+      const kind = b.height > 24 ? (b.seed > 0.45 ? 'glass' : 'plaster') : FACADES[b.seed > 0.72 ? 1 : 0]
       const tint = new T.Color(TINTS[kind][Math.floor(b.seed * 97) % TINTS[kind].length])
       const base = Math.min(3.4, b.height)
-      this.walls(b.ring, 0, base, g.shop, 0.125, undefined, Math.floor(b.seed * 8) / 8)
+      // Shops line the busy roads; side streets are mostly homes.
+      const middle = b.ring.reduce((a, q): Pt => [a[0] + q[0] / b.ring.length, a[1] + q[1] / b.ring.length], [0, 0] as Pt)
+      const busy = near.some((r) => (r.kind === 'main' || r.width > 8) && nearest(middle, r.pts).d < 32)
+      const shop = (b.seed * 7.3) % 1 < (busy ? 0.85 : 0.22)
+      this.walls(b.ring, 0, base, shop ? g.shop : g.home, 0.125, shop ? undefined : tint, Math.floor(b.seed * 8) / 8)
       if (b.height > base) this.walls(b.ring, base, b.height, g[kind], 0.25, tint, Math.floor(b.seed * 40) / 4)
-      g.roof.flat(b.ring, [], b.height, new T.Color('#b9b2a6').lerp(tint, 0.25))
-      if (b.height > 6 && b.seed > 0.5) tanks.push({ at: lerp(b.ring[0], b.ring[Math.floor(b.ring.length / 2)], 0.3), y: b.height })
+      const roof = new T.Color('#a09a90').lerp(tint, 0.3)
+      g.roof.flat(b.ring, [], b.height, roof)
+      if (b.height > 4) this.details(b, g.roof, tint, kind !== 'glass')
+      if (b.height > 6 && b.seed > 0.35) tanks.push({ at: lerp(b.ring[0], middle, 0.45), y: b.height })
     }
 
     const greens: Area[] = [...this.tiles.values()].flatMap((t) => t.green)
@@ -391,7 +498,9 @@ export class City {
     put(g.kerb.mesh(this.mat.kerb))
     put(g.dirt.mesh(this.mat.dirt))
     put(g.road.mesh(this.mat.road))
+    put(g.dust.mesh(this.mat.dust))
     put(g.mark.mesh(this.mat.mark))
+    put(g.home.mesh(this.mat.home, 'both'))
     put(g.shop.mesh(this.mat.shop, 'both'))
     put(g.roof.mesh(this.mat.roof, 'both'))
     for (const k of FACADES) put(g[k].mesh(this.mat[k], 'both'))
@@ -417,15 +526,14 @@ export class City {
       o.position.set(trees[i].at[0], 0, trees[i].at[1])
       o.scale.y = trees[i].h
     })
-    const greensTone = ['#4f9440', '#5fa548', '#3f8440', '#76b04c']
-    many(this.shape.crown, this.mat.leaf, trees.length * 3, (i, o) => {
-      const t = trees[Math.floor(i / 3)]
-      const k = i % 3
-      const a = t.at[0] * 3 + k * 2.1
-      o.position.set(t.at[0] + Math.cos(a) * t.r * 0.45, t.h + t.r * (0.35 + k * 0.22), t.at[1] + Math.sin(a) * t.r * 0.45)
-      o.scale.set(t.r * (1 - k * 0.12), t.r * 0.72, t.r * (1 - k * 0.12))
+    const greensTone = ['#ffffff', '#e6ecd6', '#f4e9c8', '#dfe8dc']
+    many(this.shape.crown, this.mat.leaf, trees.length * 2, (i, o) => {
+      const t = trees[Math.floor(i / 2)]
+      const a = t.at[0] * 3 + (i % 2) * 2.6
+      o.position.set(t.at[0] + Math.cos(a) * t.r * 0.35, t.h + t.r * (0.4 + (i % 2) * 0.45), t.at[1] + Math.sin(a) * t.r * 0.35)
+      o.scale.set(t.r * 1.15, t.r * 0.95, t.r * 1.15)
       o.rotation.y = a
-    }, (i) => greensTone[(Math.floor(i / 3) + (i % 3)) % 4])
+    }, (i) => greensTone[Math.floor(i / 2) % 4])
     many(this.shape.pole, this.mat.steel, poles.length, (i, o) => o.position.set(poles[i].at[0], 0, poles[i].at[1]))
     many(this.shape.arm, this.mat.steel, poles.length, (i, o) => {
       o.position.set(poles[i].at[0], 7.45, poles[i].at[1])

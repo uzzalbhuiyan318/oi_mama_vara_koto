@@ -26,7 +26,8 @@ npm run build    # output in dist/
 - **What people paid:** riders can share a fare with one tap. `netlify/functions/fares.mts` stores only the vehicle, distance, fare, month and the two ~1 km areas in Netlify Blobs, and shows a range once three trips match (`src/lib/community.ts`).
 - **New lanes:** after a GPS ride the app looks for stretches that left the mapped roads and came back to them (`src/lib/findLanes.ts`). The rider can add such a lane with one tap. It appears for everyone, as a dashed line, a street in Street view and a possible shortcut, once three trips agree (`src/lib/lanes.ts`, `netlify/functions/roads.mts`). The start and end of a ride are never used.
 - **Social sharing** (`src/SocialShare.tsx`): Facebook, WhatsApp, X and others open with a link whose card shows the trip (`netlify/functions/trip.mts`; the trip is in the link, nothing is stored). Instagram, TikTok, Snapchat and imo take no posts from websites, so they get the picture.
-- **Everyday help** (`src/lib/extras.ts`): estimated travel time, Home, Work and recent places, monthly totals, splitting a fare. All kept on the phone. During a GPS ride the rider can send their position to someone they choose, or call 999.
+- **Everyday help** (`src/lib/extras.ts`): estimated travel time, Home, Work and recent places, monthly totals, splitting a fare. All kept on the phone. During a ride there is a button to call 999.
+- **Live location sharing** (`src/LiveShare.tsx`, `src/Watch.tsx`, `src/lib/live.ts`, `netlify/functions/live.mts`): one Share button during a ride opens WhatsApp, Messenger and the rest with a link. Friends who open it see the vehicle move on the map, with the distance left. The rider's app sends a position every 15 seconds from the moment an app is picked until the journey ends or the rider stops it.
 - **Day, night and rain** in Street view (`src/street/mood.ts`). Night starts by itself at 6 pm Dhaka time.
 - **Live meter** during the ride, and a comparison with the rate after paying.
 - **Share:** a picture of the trip, made on the device.
@@ -34,10 +35,10 @@ npm run build    # output in dist/
 
 ## The three ride views
 
-- **Street**: a low camera behind the vehicle. Roads, road names, buildings, parks, the metro line and place boards come from OpenStreetMap. Shop fronts, trees, poles, footpaths and other traffic are decoration, and the vehicle is drawn on the nearest mapped road. Distance is always measured from the raw GPS path.
+- **Street**: a low camera behind the vehicle. Roads, road names, buildings, parks, the metro line and place boards come from OpenStreetMap. A building outline that lies across a road is cut back, because outlines on the map are often a few metres off (`src/street/trim.ts`). Ground, plaster, bark and sky are photos (`public/street`, CC0). Shop fronts, trees, poles, footpaths and other traffic are decoration, and the vehicle is drawn on the nearest mapped road. Distance is always measured from the raw GPS path.
 - **3D map**: the tilted map. **From above**: straight down.
 
-Slow phones automatically get a simpler Street picture.
+Slow phones automatically get a simpler Street picture: first fewer pixels, then plain lighting, then no shadows.
 
 ## Publish it free on GitHub Pages
 
@@ -58,7 +59,11 @@ All the addresses are in `src/lib/services.ts`. If search or routing is down, yo
 
 ## Privacy
 
-Trips stay in the browser on your phone. Clearing browser data deletes them. Search text, and the start, end and tapped points, are sent to the services above to find names and routes; the GPS path of the ride is not. Map requests reveal the area being viewed.
+Trips stay in the browser on your phone, except what you choose to share.
+
+A live link holds a random 128-bit number. While sharing is on, our server keeps only the latest stretch of the ride, and anyone with the link can read it. Ending the journey or tapping Stop sharing erases the position. If the app closes without ending, the position stops being shown two hours after the last update, and leftovers are erased within days, when others start sharing.
+
+Clearing browser data deletes your saved trips. Search text, and the start, end and tapped points, are sent to the services above to find names and routes; the GPS path of the ride is not. Map requests reveal the area being viewed.
 
 ## Known limits
 

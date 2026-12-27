@@ -1,4 +1,5 @@
 import type { LngLat, Place, VehicleType } from './geo'
+import type { Share } from './live'
 import type { Track } from './tracker'
 
 export interface Trip {
@@ -31,6 +32,8 @@ export interface ActiveRide {
   startedAt: number
   endedAt: number | null
   track: Track
+  /** Set while others can follow this ride. */
+  share?: Share
   demo: boolean
 }
 

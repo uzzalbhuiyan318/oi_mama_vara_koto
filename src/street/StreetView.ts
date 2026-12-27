@@ -11,6 +11,10 @@ import { Traffic } from './traffic'
 const SIGNS = 7
 
 /** The street-level ride: a Dhaka street built from real map roads and buildings, seen from behind the vehicle. */
+/** How much this device has had to give up, kept for its next ride. 0 is the full picture. */
+let level = 0
+const STEPS = 4
+
 export class StreetView {
   private renderer: T.WebGLRenderer
   private scene = new T.Scene()
@@ -20,6 +24,10 @@ export class StreetView {
   private lamp = new T.SpotLight('#ffe3ad', 0, 34, 0.5, 0.7, 1.2)
   private dome!: T.Mesh<T.SphereGeometry, T.MeshBasicMaterial>
   private skies: Partial<Record<Mood, T.Texture>> = {}
+  private settled = false
+  private drawn = false
+  private plain = false
+  private env: T.WebGLRenderTarget | null = null
   private rain: T.LineSegments | null = null
   private mood: Mood = 'day'
   private city = new City()
@@ -55,9 +63,11 @@ export class StreetView {
     this.renderer.toneMapping = T.ACESFilmicToneMapping
 
     this.scene.fog = new T.Fog(tex.HAZE, 90, 330)
-    const dome = (this.dome = new T.Mesh(new T.SphereGeometry(600, 32, 16), new T.MeshBasicMaterial({ side: T.BackSide, fog: false, depthWrite: false, toneMapped: false })))
+    const dome = (this.dome = new T.Mesh(new T.SphereGeometry(600, 48, 20, 0, Math.PI * 2, 0, Math.PI / 2 + 0.02), new T.MeshBasicMaterial({ side: T.BackSide, fog: false, depthWrite: false, toneMapped: false })))
     dome.renderOrder = -1
-    this.ground = new T.Mesh(new T.PlaneGeometry(1400, 1400).rotateX(-Math.PI / 2), new T.MeshLambertMaterial({ color: '#b9ab8f' }))
+    const [earth, bumps] = [tex.earth(), tex.earthBumps()]
+    for (const t of [earth, bumps]) t.repeat.set(1400 / 6, 1400 / 6)
+    this.ground = new T.Mesh(new T.PlaneGeometry(1400, 1400).rotateX(-Math.PI / 2), new T.MeshStandardMaterial({ map: earth, normalMap: bumps, roughness: 1 }))
     this.ground.position.y = -0.1
     this.ground.receiveShadow = true
     this.sun.castShadow = true
@@ -84,25 +94,46 @@ export class StreetView {
     this.lamp.target.position.set(0, 0, -14)
     this.rig.group.add(this.lamp, this.lamp.target)
     this.setMood(mood)
+    this.lower(level)
     this.watchDrag()
   }
 
   setMood(m: Mood) {
     this.mood = m
     const l = LOOK[m]
-    this.dome.material.map = this.skies[m] ??= { day: tex.sky, night: tex.nightSky, rain: tex.rainSky }[m]()
+    this.dome.material.map = this.skies[m] ??= m === 'day' ? tex.sky(() => this.mood === 'day' && !this.dead && this.reflect()) : m === 'night' ? tex.nightSky() : tex.rainSky()
     this.dome.material.needsUpdate = true
     Object.assign(this.scene.fog as T.Fog, { near: l.near, far: l.far }).color.set(l.haze)
     this.fill.color.set(l.sky)
     this.fill.groundColor.set(l.earth)
-    this.fill.intensity = l.fill
+    // Plain materials do not see the sky's light, so the lamp of the sky makes up for it.
+    this.fill.intensity = l.fill + (this.plain ? (m === 'night' ? 0.1 : 1.4 * l.glint) : 0)
     this.sun.color.set(l.sun)
     this.sun.intensity = l.beam
     this.renderer.toneMappingExposure = l.exposure
+    this.scene.environmentIntensity = l.glint
+    this.reflect()
     this.lamp.intensity = m === 'night' ? 60 : 0
     this.city.light(l.lamps, m === 'rain')
     if (m === 'rain' && !this.rain) this.scene.add((this.rain = this.makeRain()))
     if (this.rain) this.rain.visible = m === 'rain'
+  }
+
+  /** The sky lights the street from every side and shows in glass, paint and wet roads. */
+  private reflect() {
+    const [pm, sky] = [new T.PMREMGenerator(this.renderer), new T.Scene()]
+    const dome = this.dome.clone()
+    dome.position.set(0, 0, 0)
+    dome.scale.setScalar(0.1)
+    const floor = new T.Mesh(new T.CircleGeometry(62, 24).rotateX(-Math.PI / 2), new T.MeshBasicMaterial({ color: LOOK[this.mood].earth }))
+    floor.position.y = -1
+    sky.add(dome, floor)
+    this.env?.dispose()
+    this.env = pm.fromScene(sky, 0.02, 0.1, 100)
+    this.scene.environment = this.env.texture
+    pm.dispose()
+    floor.geometry.dispose()
+    floor.material.dispose()
   }
 
   /** Streaks in a box that goes along with the camera. */
@@ -155,6 +186,8 @@ export class StreetView {
     this.camera.fov = w < h ? 64 : 54
     // The panel covers the left side on wide screens, so centre the ride in what is left.
     this.camera.setViewOffset(w, h, -left / 2, 0, w, h)
+    // A new size empties the canvas. Fill it at once, or the street blinks.
+    if (this.drawn) this.renderer.render(this.scene, this.camera)
   }
 
   /** Lanes learned from riders, drawn and driven like any other small road. */
@@ -177,7 +210,7 @@ export class StreetView {
       const [a, b] = [pts[i - 1], pts[i]]
       const l = Math.hypot(b[0] - a[0], b[1] - a[1])
       if (!l) continue
-      const [rx, rz] = [(-(b[1] - a[1]) / l) * 0.6, ((b[0] - a[0]) / l) * 0.6]
+      const [rx, rz] = [(-(b[1] - a[1]) / l) * 0.2, ((b[0] - a[0]) / l) * 0.2]
       const y = 0.15
       const [L0, R0, R1, L1] = [[a[0] - rx, y, a[1] - rz], [a[0] + rx, y, a[1] + rz], [b[0] + rx, y, b[1] + rz], [b[0] - rx, y, b[1] - rz]]
       pos.push(...L0, ...R0, ...R1, ...L0, ...R1, ...L1)
@@ -292,11 +325,12 @@ export class StreetView {
     this.camera.lookAt(mx - Math.sin(ahead) * 9, 1.5, mz - Math.cos(ahead) * 9)
     if (this.mood === 'rain') this.fall(dt)
     this.dome.position.set(this.camera.position.x, 0, this.camera.position.z)
-    this.ground.position.set(p[0], -0.1, p[1])
+    // In whole repeats of its picture, so the earth stays put while the plane follows.
+    this.ground.position.set(Math.round(p[0] / 6) * 6, -0.1, Math.round(p[1] / 6) * 6)
     // Move the shadow area in steps so its edges do not shimmer.
     const [sx, sz] = [Math.round((p[0] - bx * 24) / 4) * 4, Math.round((p[1] - bz * 24) / 4) * 4]
     this.sun.target.position.set(sx, 0, sz)
-    this.sun.position.set(sx - 45, 85, sz + 38)
+    this.sun.position.set(sx + 57, 78, sz - 41)
     this.goal.children[1].position.y = 10 + Math.sin(performance.now() / 400) * 0.25
 
     this.city.update(p)
@@ -306,21 +340,42 @@ export class StreetView {
       this.fetchAround(p)
       this.placeBoards(p)
     }
-    this.renderer.render(this.scene, this.camera)
     this.adapt(dt * 1000)
+    this.renderer.render(this.scene, this.camera)
+    this.drawn = true
   }
 
-  /** Slower phones get a simpler picture instead of a jerky one. */
+  /** Slower phones get a simpler picture instead of a jerky one, one step at a time. */
   private adapt(ms: number) {
     this.slowMs += ms
-    if (++this.frames < 90) return
+    this.frames++
+    if (this.slowMs < 2500 || this.frames < 12) return
     const average = this.slowMs / this.frames
     this.frames = this.slowMs = 0
-    if (average < 36) return
-    if (this.renderer.getPixelRatio() > 1) {
-      this.renderer.setPixelRatio(1)
-      this.renderer.setSize(this.size[0], this.size[1], false)
-    } else if (this.sun.castShadow) this.sun.castShadow = false
+    // The first look also measures the loading of the street.
+    if (!this.settled) return void (this.settled = true)
+    if (average > 36 && level < STEPS) this.lower(++level)
+  }
+
+  private lower(to: number) {
+    if (to >= 1) this.sharp(1)
+    if (to >= 2 && !this.plain) {
+      this.plain = true
+      this.city.simplify()
+      const full = this.ground.material as T.MeshStandardMaterial
+      this.ground.material = new T.MeshLambertMaterial({ map: full.map })
+      full.normalMap?.dispose()
+      full.dispose()
+      this.setMood(this.mood)
+    }
+    if (to >= 3) this.sun.castShadow = false
+    if (to >= 4) this.sharp(0.7)
+  }
+
+  private sharp(ratio: number) {
+    if (this.renderer.getPixelRatio() <= ratio) return
+    this.renderer.setPixelRatio(ratio)
+    this.renderer.setSize(this.size[0], this.size[1], false)
   }
 
   destroy() {
@@ -332,6 +387,7 @@ export class StreetView {
       s.material.dispose()
     }
     for (const t of Object.values(this.skies)) t.dispose()
+    this.env?.dispose()
     this.rain?.geometry.dispose()
     this.renderer.dispose()
     this.renderer.forceContextLoss()

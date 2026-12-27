@@ -148,9 +148,10 @@ dialog::backdrop { background: #14282dcc; }
 .drive [aria-pressed='true'] { background: var(--teal); color: #fff; }
 .pad { position: absolute; z-index: 1; left: 12px; right: 12px; bottom: calc(var(--sheet, 0px) + 12px); display: flex; gap: 10px; pointer-events: none; }
 .pad button { pointer-events: auto; display: grid; place-items: center; width: 60px; height: 60px; border-radius: 50%; background: #ffffffe0; color: var(--ink); box-shadow: 0 2px 8px #14282d50; touch-action: none; user-select: none; -webkit-user-select: none; }
-.pad .down { margin-left: auto; }
-.pad .bell { position: absolute; right: 0; bottom: 72px; width: 52px; height: 52px; color: var(--pink); }
-.pad .bell:only-child { bottom: 0; }
+.pad .down { order: 2; }
+.pad .up { order: 3; }
+.pad .bell { order: 1; margin: 0 auto; width: 52px; height: 52px; align-self: center; color: var(--pink); }
+.pad .bell:only-child { margin: 0; }
 .pad .up { background: var(--yellow); }
 .pad button:active { background: var(--teal); color: #fff; }
 @media (min-width: 860px) { .pad { left: 428px; right: 24px; bottom: 24px; } }
@@ -167,6 +168,14 @@ dialog::backdrop { background: #14282dcc; }
 .safety { display: grid; grid-template-columns: 1fr auto; gap: 8px; }
 .safety > button { background: var(--tint); color: var(--teal); font-weight: 600; border-radius: 10px; padding: 0 12px; }
 .safety a { display: grid; place-items: center; min-height: 44px; padding: 0 14px; border-radius: 10px; border: 1.5px solid #b01045; color: #b01045; font-weight: 600; text-decoration: none; }
+@media (pointer: coarse) { .drive .hint { display: none; } }
+.safety .hint .link { min-height: 0; padding: 0; }
+.safety .share { display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 48px; background: var(--teal); color: #fff; }
+dialog.apps { width: min(420px, calc(100vw - 24px)); padding: 18px; background: #fff; margin: auto auto 16px; }
+@media (min-width: 860px) { dialog.apps { margin: auto; } }
+dialog.apps::backdrop { background: #14282d99; }
+dialog.apps .hint { min-height: 1.4em; overflow-wrap: anywhere; }
+.watch .open { display: grid; place-items: center; min-height: 48px; border-radius: 10px; background: var(--tint); color: var(--teal); font-weight: 600; text-decoration: none; }
 .safety .hint { grid-column: 1 / -1; }
 .split { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
 .split > div { display: flex; gap: 4px; }

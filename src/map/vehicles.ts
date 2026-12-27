@@ -85,11 +85,21 @@ function rickshaw(): T.Group {
   }
   // folding hood: ribs of alternating colour, open to the front
   const parts = 6
+  // bamboo ribs under the cloth show as thin raised lines
+  for (let i = 0; i <= parts; i++) {
+    const a = (i * Math.PI * 0.95) / parts
+    const rib = new T.CylinderGeometry(0.014, 0.014, 1.04, 6).rotateZ(Math.PI / 2)
+    const pivot = new T.Group()
+    pivot.position.set(0, 1.42, 0.38)
+    pivot.rotation.x = 1.15
+    add(pivot, rib, mat('#4a3423', { roughness: 0.9 }), 0, 0, 0).position.setFromCylindricalCoords(0.645, a, 0).applyAxisAngle(new T.Vector3(0, 0, 1), Math.PI / 2)
+    g.add(pivot)
+  }
   for (let i = 0; i < parts; i++) {
     const arc = (Math.PI * 0.95) / parts
     const geo = new T.CylinderGeometry(0.64, 0.64, 1.02, 6, 1, true, i * arc, arc)
     geo.rotateZ(Math.PI / 2)
-    add(g, geo, mat([PINK, YELLOW, TEAL][i % 3], { side: T.DoubleSide }), 0, 1.42, 0.38, 1.15)
+    add(g, geo, mat(['#b8274f', '#c99a2c', '#15706e'][i % 3], { side: T.DoubleSide, roughness: 0.85 }), 0, 1.42, 0.38, 1.15)
   }
   person(g, 0, 1.08, -0.33, '#f4f6f7', '#3b6fb5', [0.24, 1.2, -0.9])
   person(g, 0, 1.0, 0.45, '#2f8f5b', '#33415c')
