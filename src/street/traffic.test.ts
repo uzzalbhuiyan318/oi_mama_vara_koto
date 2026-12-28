@@ -31,7 +31,7 @@ function ride(road: Road, seconds: number, seed: number, auto: boolean) {
       const p = d.frame(1 / 30)
       const at = local.fromLngLat(p.at)
       const h = (p.heading * Math.PI) / 180
-      traffic.update(1 / 30, at, -h, p.v, { roadsNear: () => roads } as unknown as City)
+      traffic.update(1 / 30, { at: [at[0] + Math.sin(h) * 0.8, at[1] - Math.cos(h) * 0.8], d: [Math.sin(h), -Math.cos(h)], v: p.v, half: 1.35, wide: 0.6 }, { roadsNear: () => roads } as unknown as City)
       if (i > 150 && p.v < 0.3) out.still++
       const live = new Set<object>(traffic.seen())
       for (const o of [...was.keys()]) if (!live.has(o)) was.delete(o)

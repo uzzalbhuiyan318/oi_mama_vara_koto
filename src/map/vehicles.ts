@@ -49,13 +49,50 @@ function steering(g: T.Object3D, y: number, z: number, axis: T.Vector3) {
   return s
 }
 
-function person(g: T.Object3D, x: number, seat: number, z: number, shirt: string, legs: string, hands?: number[]) {
+const [CRANK, PEDAL, BONE] = [new T.Vector3(0, 0.42, -0.47), 0.15, 0.44] // where the pedals turn, their reach, and half a leg
+/** Puts the puller's legs on the pedals, `turn` radians round. */
+function pedal(legs: T.Object3D, turn: number) {
+  legs.children.forEach((part) => {
+    const s = part.userData.side as number
+    const a = turn + (s > 0 ? Math.PI : 0)
+    const hip = new T.Vector3(s * 0.08, 1.13, -0.33)
+    const foot = new T.Vector3(s * 0.13, CRANK.y + 0.07 + Math.sin(a) * PEDAL, CRANK.z - Math.cos(a) * PEDAL)
+    const way = foot.clone().sub(hip)
+    const half = way.length() / 2
+    // The knee sits in front of the line from hip to foot.
+    const out = Math.sqrt(Math.max(0, BONE * BONE - half * half))
+    const knee = hip.clone().addScaledVector(way.normalize(), half).add(new T.Vector3(0, way.z, -way.y).normalize().multiplyScalar(-out))
+    if (part.userData.part === 'foot') return void part.position.copy(foot).add(new T.Vector3(0, -0.04, -0.05))
+    if (part.userData.part === 'crank') return void part.position.set(s * 0.1, CRANK.y + Math.sin(a) * PEDAL, CRANK.z - Math.cos(a) * PEDAL)
+    const [p, q] = part.userData.part === 'thigh' ? [hip, knee] : [knee, foot]
+    part.position.copy(p).add(q).multiplyScalar(0.5)
+    part.quaternion.setFromUnitVectors(new T.Vector3(0, 1, 0), q.clone().sub(p).normalize())
+  })
+}
+
+function pedalling(g: T.Object3D, cloth: string) {
+  const legs = new T.Group()
+  legs.name = 'legs'
+  for (const side of [-1, 1]) {
+    const part = (name: string, geo: T.BufferGeometry, m: T.Material) => (add(legs, geo, m, 0, 0, 0).userData = { side, part: name })
+    part('thigh', new T.CylinderGeometry(0.06, 0.08, BONE, cut(10)), mat(cloth))
+    part('shin', new T.CylinderGeometry(0.04, 0.055, BONE, cut(8)), mat(SKIN))
+    part('foot', box(0.09, 0.05, 0.22), mat(DARK))
+    part('crank', box(0.1, 0.03, 0.08), mat(STEEL))
+  }
+  pedal(legs, 0.6)
+  g.add(legs)
+}
+
+function person(g: T.Object3D, x: number, seat: number, z: number, shirt: string, legs: string | null, hands?: number[]) {
   add(g, new T.CapsuleGeometry(0.15, 0.32, cut(6), cut(12)), mat(shirt), x, seat + 0.3, z)
   add(g, ball(0.125), mat(SKIN), x, seat + 0.74, z)
   add(g, ball(0.13), mat('#17120f'), x, seat + 0.79, z + 0.02).scale.set(1, 0.75, 1)
   for (const s of [-1, 1]) {
-    tube(g, [x + s * 0.08, seat + 0.05, z], [x + s * 0.11, seat - 0.05, z - 0.36], 0.07, mat(legs))
-    tube(g, [x + s * 0.11, seat - 0.05, z - 0.36], [x + s * 0.11, seat - 0.46, z - 0.34], 0.05, mat(SKIN))
+    if (legs) {
+      tube(g, [x + s * 0.08, seat + 0.05, z], [x + s * 0.11, seat - 0.05, z - 0.36], 0.07, mat(legs))
+      tube(g, [x + s * 0.11, seat - 0.05, z - 0.36], [x + s * 0.11, seat - 0.46, z - 0.34], 0.05, mat(SKIN))
+    }
     const hand = hands ? [x + s * hands[0], hands[1], hands[2]] : [x + s * 0.12, seat + 0.1, z - 0.32]
     tube(g, [x + s * 0.17, seat + 0.46, z], hand, 0.045, mat(SKIN))
   }
@@ -104,7 +141,8 @@ function rickshaw(): T.Group {
     geo.rotateZ(Math.PI / 2)
     add(g, geo, mat(['#b8274f', '#c99a2c', '#15706e'][i % 3], { side: T.DoubleSide, roughness: 0.85 }), 0, 1.42, 0.38, 1.15)
   }
-  person(g, 0, 1.08, -0.33, '#f4f6f7', '#3b6fb5', [0.24, 1.2, -0.9])
+  person(g, 0, 1.08, -0.33, '#f4f6f7', null, [0.24, 1.2, -0.9])
+  pedalling(g, '#3b6fb5')
   person(g, 0, 1.0, 0.45, '#2f8f5b', '#33415c')
   return g
 }
@@ -155,6 +193,8 @@ export class Rig {
   private model: T.Group
   private wheels: T.Object3D[] = []
   private front: T.Object3D | undefined
+  private legs: T.Object3D | undefined
+  private turned = 0.6
   private lastV = 0
   private push = 0
 
@@ -165,12 +205,15 @@ export class Rig {
       o.castShadow = true
       if (o.name === 'wheel') this.wheels.push(o)
       if (o.name === 'steering') this.front = o
+      if (o.name === 'legs') this.legs = o
     })
     this.group.add(this.model)
   }
 
   move(dt: number, rolled: number, v: number, steer: number) {
     for (const w of this.wheels) w.rotation.x -= rolled / w.userData.r
+    // The puller pedals while pulling, and lets it roll when slowing down.
+    if (this.legs && rolled > 0 && this.push > -0.35) pedal(this.legs, (this.turned -= rolled / 0.62))
     this.front?.quaternion.setFromAxisAngle(this.front.userData.axis, -steer)
     // The body leans out of a bend, and rocks back when pulling away.
     const side = (v * v * Math.tan(steer)) / 1.85

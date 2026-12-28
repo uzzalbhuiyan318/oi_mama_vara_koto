@@ -158,7 +158,7 @@ export function nearest(p: Pt, pts: Pt[]): { d: number; at: Pt; dir: Pt } {
   return best
 }
 
-interface Snap { at: Pt; heading: number; left: number; right: number }
+interface Snap { at: Pt; heading: number; left: number; right: number; along: number }
 /** GPS wanders several metres, so draw the rider on the road they are most likely using: near, and heading the same way. */
 export function snapToRoad(p: Pt, headingDeg: number, roads: Road[], reach = 18): Snap | null {
   const h: Pt = [Math.sin((headingDeg * Math.PI) / 180), -Math.cos((headingDeg * Math.PI) / 180)]
@@ -176,7 +176,7 @@ export function snapToRoad(p: Pt, headingDeg: number, roads: Road[], reach = 18)
     // Follow the road's own direction unless the rider is clearly crossing or turning.
     const sign = along < 0 ? -1 : 1
     const dir: Pt = Math.abs(along) > 0.75 ? [n.dir[0] * sign, n.dir[1] * sign] : h
-    best = { at: [n.at[0] + dir[1] * side, n.at[1] - dir[0] * side], heading: (Math.atan2(dir[0], -dir[1]) * 180) / Math.PI, left: Math.max(0, r.width / 2 - 0.7 - side), right: Math.max(0, r.width / 2 - 0.7 + side) }
+    best = { at: [n.at[0] + dir[1] * side, n.at[1] - dir[0] * side], heading: (Math.atan2(dir[0], -dir[1]) * 180) / Math.PI, left: Math.max(0, r.width / 2 - 0.7 - side), right: Math.max(0, r.width / 2 - 0.7 + side), along: (Math.atan2(n.dir[0] * sign, -n.dir[1] * sign) * 180) / Math.PI }
   }
   return best
 }

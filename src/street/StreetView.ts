@@ -7,7 +7,8 @@ import { LOOK, type Mood } from './mood'
 import * as tex from './textures'
 import { loadTile, Local, nearest, snapToRoad, type Pt, type Sign } from './tiles'
 import { People } from './people'
-import { Traffic } from './traffic'
+import { Shade } from './shade'
+import { Traffic, type Seen } from './traffic'
 
 const SIGNS = 7
 
@@ -36,6 +37,7 @@ export class StreetView {
   private city = new City()
   private traffic = new Traffic()
   private people = new People()
+  private shade = new Shade(70)
   private began = 0
   private ground: T.Mesh
   private rig: Rig
@@ -82,7 +84,7 @@ export class StreetView {
 
     this.rig = new Rig(vehicle)
 
-    this.route = new T.Mesh(new T.BufferGeometry(), new T.MeshBasicMaterial({ color: '#2f7be0', transparent: true, opacity: 0.55, depthWrite: false }))
+    this.route = new T.Mesh(new T.BufferGeometry(), new T.MeshBasicMaterial({ color: '#2f7be0', transparent: true, opacity: 0.42, depthWrite: false }))
     this.route.renderOrder = 1
     const pin = new T.Mesh(new T.ConeGeometry(1.5, 3.6, 20).rotateX(Math.PI), new T.MeshLambertMaterial({ color: '#d31a54', emissive: '#7a0d30' }))
     pin.position.y = 7.6
@@ -93,7 +95,7 @@ export class StreetView {
     this.goal.add(pin, ball, ring)
     this.goal.visible = false
 
-    this.scene.add(dome, this.ground, this.fill, this.sun, this.sun.target, this.city.group, this.traffic.group, this.people.group, this.rig.group, this.route, this.goal)
+    this.scene.add(dome, this.ground, this.fill, this.sun, this.sun.target, this.city.group, this.traffic.group, this.people.group, this.shade.mesh, this.rig.group, this.route, this.goal)
     // The lamp hangs under the front of the vehicle and lights the road ahead.
     this.lamp.position.set(0, 1.5, -1.6)
     this.lamp.target.position.set(0, 0, -14)
@@ -238,7 +240,7 @@ export class StreetView {
       const [a, b] = [pts[i - 1], pts[i]]
       const l = Math.hypot(b[0] - a[0], b[1] - a[1])
       if (!l) continue
-      const [rx, rz] = [(-(b[1] - a[1]) / l) * 0.2, ((b[0] - a[0]) / l) * 0.2]
+      const [rx, rz] = [(-(b[1] - a[1]) / l) * 0.13, ((b[0] - a[0]) / l) * 0.13]
       const y = 0.15
       const [L0, R0, R1, L1] = [[a[0] - rx, y, a[1] - rz], [a[0] + rx, y, a[1] + rz], [b[0] + rx, y, b[1] + rz], [b[0] - rx, y, b[1] - rz]]
       pos.push(...L0, ...R0, ...R1, ...L0, ...R1, ...L1)
@@ -310,7 +312,7 @@ export class StreetView {
     return l && { ...l, at: this.local.toLngLat(l.at) }
   }
 
-  others = (): Other[] => this.traffic.seen().map((o) => ({ at: this.local.toLngLat(o.at), heading: (Math.atan2(o.d[0], -o.d[1]) * 180) / Math.PI, v: o.v, half: o.half, wide: o.wide }))
+  others = (): Other[] => [...this.traffic.seen(), ...this.people.crossing()].map((o) => ({ at: this.local.toLngLat(o.at), heading: (Math.atan2(o.d[0], -o.d[1]) * 180) / Math.PI, v: o.v, half: o.half, wide: o.wide }))
 
   kerb(where: LngLat): LngLat | null {
     const p = this.local.fromLngLat(where)
@@ -368,9 +370,15 @@ export class StreetView {
     // At 2× or 4× the whole street runs faster, or everyone else would seem to crawl.
     const time = Math.min(dt, 0.1) * (pose.pace ?? 1)
     const n = Math.max(1, Math.ceil(time / 0.06))
-    for (let i = 0; i < n; i++) this.traffic.update(time / n, p, this.rig.group.rotation.y, pose.v, this.city)
+    const rider: Seen = { at: [mx, mz], d: [-Math.sin(heading), -Math.cos(heading)], v: pose.v, half: 1.35, wide: 0.62 }
+    const people = this.people.crossing()
+    for (let i = 0; i < n; i++) this.traffic.update(time / n, rider, this.city, people)
     if (this.city.tiles.size) this.began += dt
-    this.people.update(time, p, this.city, this.began < 2)
+    this.people.update(time, p, [rider, ...this.traffic.seen()], this.city, this.began < 2)
+    this.shade.start()
+    for (const c of [rider, ...this.traffic.seen()]) this.shade.add(c.at, c.d, c.half, c.wide)
+    for (const s of this.people.spots()) this.shade.add(s.at, [0, -1], 0.3, 0.27, s.y + 0.02)
+    this.shade.end()
     if (performance.now() - this.lastSlow > 700) {
       this.lastSlow = performance.now()
       this.fetchAround(p)
@@ -419,6 +427,7 @@ export class StreetView {
     this.dead = true
     this.city.dispose()
     this.people.dispose()
+    this.shade.dispose()
     this.traffic.dispose()
     for (const s of this.boards.values()) {
       s.material.map?.dispose()

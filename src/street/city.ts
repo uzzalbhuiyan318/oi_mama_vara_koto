@@ -8,6 +8,8 @@ import { inArea, nearest, signedArea, type Area, type Building, type Pt, type Ro
 
 export const CELL = 140
 const Y = { green: -0.05, water: -0.03, walk: 0, kerb: 0.04, road: 0.08, mark: 0.12 }
+/** Height of the raised pavements. */
+export const PAVEMENT = 0.2
 const UP: [number, number, number] = [0, 1, 0]
 
 /** Collects triangles, then becomes one mesh: few draw calls is what keeps phones smooth. */
@@ -452,6 +454,37 @@ export class City {
         geo.quad(c.map((q) => [q[0], y, q[1]]), UP, [uv(c[0], 0, 0), uv(c[1], 0, 1), uv(c[2], l, 1), uv(c[3], l, 0)])
       }
       const h = r.width / 2
+      /** Like strip, but in short pieces that leave out every place where another road runs. Heights may differ, for the faces of the kerb. */
+      const box = (pts: Pt[], grow: number) => [Math.min(...pts.map((q) => q[0])) - grow, Math.min(...pts.map((q) => q[1])) - grow, Math.max(...pts.map((q) => q[0])) + grow, Math.max(...pts.map((q) => q[1])) + grow]
+      const alongside = (i: number, draw: (s: 1 | -1, piece: (geo: Geo, from: number, to: number, y0: number, y1: number, uv: (p: Pt, l: number, edge: number) => number[]) => void, free: (o: number) => boolean) => void) => {
+        const [a, b] = [r.pts[i - 1], r.pts[i]]
+        const l = Math.hypot(b[0] - a[0], b[1] - a[1])
+        const mineBox = box([a, b], h + 4)
+        const cross = near.filter((q) => {
+          if (q === r || q.kind === 'path') return false
+          const o = box(q.pts, q.width / 2)
+          return o[0] < mineBox[2] && o[2] > mineBox[0] && o[1] < mineBox[3] && o[3] > mineBox[1]
+        })
+        const n = cross.length ? Math.max(1, Math.ceil(l / 1.4)) : Math.max(1, Math.ceil(l / 12))
+        const e = (t: number, o: number): Pt => [a[0] + (b[0] - a[0]) * t + (side[i - 1][0] * (1 - t) + side[i][0] * t) * o, a[1] + (b[1] - a[1]) * t + (side[i - 1][1] * (1 - t) + side[i][1] * t) * o]
+        for (let k = 0; k < n; k++) {
+          const [t0, t1] = [k / n, (k + 1) / n]
+          for (const s of [1, -1] as const) {
+            const free = (o: number) => cross.every((q) => nearest(e((t0 + t1) / 2, o * s), q.pts).d > q.width / 2 + 0.15)
+            draw(s, (geo, from, to, y0, y1, uv) => {
+              // From left to right, so the face always looks up or towards us.
+              const [A, B, ya, yb] = s > 0 ? [from, to, y0, y1] : [-to, -from, y1, y0]
+              const c = [e(t0, A), e(t0, B), e(t1, B), e(t1, A)]
+              const [run, rise] = [B - A, yb - ya]
+              const len = Math.hypot(run, rise) || 1
+              const across = side[i - 1]
+              const nor: [number, number, number] = [(-rise / len) * across[0], run / len, (-rise / len) * across[1]]
+              const [ea, eb] = s > 0 ? [0, 1] : [1, 0]
+              geo.quad(c.map((q, j) => [q[0], j === 1 || j === 2 ? yb : ya, q[1]]), nor, [uv(c[0], t0 * l, ea), uv(c[1], t0 * l, eb), uv(c[2], t1 * l, eb), uv(c[3], t1 * l, ea)])
+            }, free)
+          }
+        }
+      }
       const ground = (p: Pt) => [p[0] / 9, p[1] / 9]
       for (let i = 1; i < r.pts.length; i++) {
         if (!mine(lerp(r.pts[i - 1], r.pts[i], 0.5))) continue
@@ -462,7 +495,16 @@ export class City {
         if (r.kind !== 'lane') {
           const w = h + (r.kind === 'main' ? 3.4 : 2)
           strip(g.walk, i, -w, w, Y.walk, (p) => [p[0] / 3.2, p[1] / 3.2])
-          strip(g.kerb, i, -h - 0.22, h + 0.22, Y.kerb, (_p, l) => [l / 4, 0.5])
+          const slab = (p: Pt) => [p[0] / 3.2, p[1] / 3.2]
+          alongside(i, (_s, piece, free) => {
+            if (!free(h + 0.25)) return
+            const out = [w, h + 1.3, h + 0.8].find(free)
+            piece(g.kerb, h, h, Y.road - 0.02, PAVEMENT, (_p, l, edge) => [l / 4, 0.3 + edge * 0.3])
+            piece(g.kerb, h, h + 0.2, PAVEMENT, PAVEMENT, (_p, l) => [l / 4, 0.5])
+            if (!out) return
+            piece(g.walk, h + 0.2, out, PAVEMENT, PAVEMENT, slab)
+            piece(g.walk, out, out, PAVEMENT, -0.1, (_p, l, edge) => [l / 3.2, edge * 0.1])
+          })
         }
         else strip(g.kerb, i, -h - 0.3, h + 0.3, Y.kerb, (_p, l) => [l / 4, 0.5]) // the drain beside a goli
         if (r.dirt) {
@@ -471,8 +513,9 @@ export class City {
         }
         strip(g.road, i, -h, h, Y.road, ground)
         const d = Math.min(1.5, h * 0.55)
-        strip(g.dust, i, -h, -h + d, Y.road + 0.015, (_p, l, edge) => [l / 6 + i * 0.37, edge])
-        strip(g.dust, i, h - d, h, Y.road + 0.015, (_p, l, edge) => [l / 6 + i * 0.61, 1 - edge])
+        alongside(i, (s, piece, free) => {
+          if (free(h - d) && free(h)) piece(g.dust, h - d, h, Y.road + 0.015, Y.road + 0.015, (_p, l, edge) => [l / 6 + i * (s > 0 ? 0.61 : 0.37), 1 - edge])
+        })
       }
       // Rainwater stands near the edges, where Dhaka's roads dip.
       if (r.kind !== 'path') {
@@ -486,7 +529,7 @@ export class City {
       if (r.kind === 'main' || (r.kind === 'mid' && r.width > 8)) {
         const length = r.pts.slice(1).reduce((a, q, i) => a + Math.hypot(q[0] - r.pts[i][0], q[1] - r.pts[i][1]), 0)
         for (const { at, dir, s: along } of walk(r.pts, 7)) {
-          if (along < 8 || along > length - 8 || !mine(at)) continue
+          if (along < 8 || along > length - 8 || !mine(at) || near.some((q) => q !== r && q.kind !== 'path' && nearest(at, q.pts).d < q.width / 2 + 1.5)) continue
           const [rx, rz] = [-dir[1] * 0.09, dir[0] * 0.09]
           const [fx, fz] = [dir[0] * 1.4, dir[1] * 1.4]
           const m = (a: number, b: number) => [at[0] + rx * a + fx * b, Y.mark, at[1] + rz * a + fz * b]
@@ -521,7 +564,7 @@ export class City {
         // Waiting rickshaws and tea stalls at the edge of the road.
         for (const w of walk(r.pts, 23, 14)) {
           const [k, s] = [rnd(), rnd() < 0.5 ? -1 : 1]
-          const o = (h + (k < 0.3 ? 1 : 2.6)) * s
+          const o = (h + (k < 0.3 ? 1.35 : 2.6)) * s
           const at: Pt = [w.at[0] - w.dir[1] * o, w.at[1] + w.dir[0] * o]
           if (k > 0.45 || !mine(at) || !clear(at, k < 0.3 ? 0.8 : 1.4) || !open(at)) continue
           const along = Math.atan2(-w.dir[0], -w.dir[1])
@@ -608,7 +651,7 @@ export class City {
     }, (i) => greensTone[Math.floor(i / 2) % 4])
     for (const [geo, list] of [[this.shape.parked, parked], [this.shape.stall, stalls]] as const) {
       many(geo, paintMat, list.length, (i, o) => {
-        o.position.set(list[i].at[0], 0, list[i].at[1])
+        o.position.set(list[i].at[0], list === parked ? PAVEMENT : 0.05, list[i].at[1])
         o.rotation.y = list[i].turn
       })
     }

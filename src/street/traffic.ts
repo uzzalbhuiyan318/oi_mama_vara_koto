@@ -61,7 +61,7 @@ const cng = () =>
     [[-0.55, 0.75], [0.55, 0.75], [0, -1.0]], 0.24)
 
 /** `off` is how far it has moved over from its own lane, to the right. */
-interface Mover { mesh: T.Mesh; road: Road | null; s: number; dir: 1 | -1; speed: number; v: number; at: Pt; d: Pt; off: number; half: number; wide: number; still: number }
+interface Mover { mesh: T.Mesh; road: Road | null; s: number; dir: 1 | -1; speed: number; v: number; at: Pt; d: Pt; off: number; half: number; wide: number; still: number; last: number; lean: number }
 export interface Seen { at: Pt; d: Pt; v: number; half: number; wide: number }
 
 function pointOn(pts: Pt[], s: number): { at: Pt; dir: Pt } | null {
@@ -92,7 +92,7 @@ export class Traffic {
       mesh.castShadow = true
       mesh.visible = false
       this.group.add(mesh)
-      return { mesh, road: null, s: 0, dir: 1, speed, v: speed, at: [0, 0], d: [0, -1], off: 0, half, wide, still: 0 }
+      return { mesh, road: null, s: 0, dir: 1, speed, v: speed, at: [0, 0], d: [0, -1], off: 0, half, wide, still: 0, last: speed, lean: 0 }
     })
   }
 
@@ -102,10 +102,9 @@ export class Traffic {
   /** Where the vehicle keeps when the road is free: left on a two-way road. Metres right of the middle. */
   private home = (m: Mover, r: Road) => (r.oneway ? (m.speed < 5.5 ? -0.24 : 0.18) : -0.25) * r.width
 
-  update(dt: number, me: Pt, myYaw: number, mySpeed: number, city: City) {
+  update(dt: number, rider: Seen, city: City, people: Seen[] = []) {
+    const me = rider.at
     const roads = city.roadsNear(me, 130).filter((r) => r.kind === 'main' || r.kind === 'mid')
-    const facing: Pt = [-Math.sin(myYaw), -Math.cos(myYaw)]
-    const rider: Seen = { at: [me[0] + facing[0] * 0.8, me[1] + facing[1] * 0.8], d: facing, v: mySpeed, half: 1.35, wide: 0.6 }
     const glide = 1 - Math.exp(-dt / 0.3)
     for (const m of this.movers) {
       const fresh = !m.road
@@ -128,14 +127,14 @@ export class Traffic {
       }
 
       const near: Near[] = []
-      for (const o of [rider, ...this.seen()]) {
+      for (const o of [rider, ...this.seen(), ...people]) {
         if (o === (m as Seen)) continue
         const [dx, dz] = [o.at[0] - m.at[0], o.at[1] - m.at[1]]
         if (Math.hypot(dx, dz) > 45) continue
         // Across the road, measured where they are: right on bends too.
         const n = nearest(o.at, r.pts)
         const along = n.dir[0] * m.dir * o.d[0] + n.dir[1] * m.dir * o.d[1]
-        const side = n.d < r.width / 2 + 1 && Math.abs(along) > 0.5
+        const side = n.d < r.width / 2 + 1 && (o.half < 1 || Math.abs(along) > 0.5)
           ? ((o.at[1] - n.at[1]) * n.dir[0] - (o.at[0] - n.at[0]) * n.dir[1]) * m.dir - home
           : dz * d[0] - dx * d[1] + m.off
         near.push({ ahead: dx * d[0] + dz * d[1], side, v: o.v * (d[0] * o.d[0] + d[1] * o.d[1]), half: o.half, wide: o.wide })
@@ -162,6 +161,7 @@ export class Traffic {
       m.mesh.position.set(m.at[0], 0.08, m.at[1])
       const yaw = Math.atan2(-d[0], -d[1]) - (dt > 0 && m.v > 0.5 ? Math.atan2(slide / dt, m.v) : 0)
       m.mesh.rotation.y += Math.atan2(Math.sin(yaw - m.mesh.rotation.y), Math.cos(yaw - m.mesh.rotation.y)) * (fresh ? 1 : glide)
+      this.sway(m, dt)
       m.mesh.visible = true
     }
   }
@@ -184,6 +184,17 @@ export class Traffic {
     return false
   }
 
+  /** How a body sits on its springs: down at the front when braking, and never quite still on a bad road. */
+  private sway(m: Mover, dt: number) {
+    const pull = dt > 0 ? (m.v - m.last) / dt : 0
+    m.last = m.v
+    m.lean += (Math.max(-4, Math.min(2, pull)) * 0.01 - m.lean) * (1 - Math.exp(-dt / 0.2))
+    const shake = Math.min(1, m.v / 4)
+    m.mesh.rotation.x = m.lean + Math.sin(m.s * 2.1) * 0.006 * shake
+    m.mesh.rotation.z = Math.sin(m.s * 1.3 + m.speed) * 0.008 * shake
+    m.mesh.position.y = 0.08 + Math.sin(m.s * 3.7) * 0.008 * shake
+  }
+
   private leave(m: Mover) {
     m.road = null
     m.mesh.visible = false
@@ -201,7 +212,7 @@ export class Traffic {
     m.off = m.still = 0
     m.road = r
     m.s = s
-    m.v = m.speed
+    m.v = m.last = m.speed
     m.at = p.at
     m.dir = r.oneway ? (r.oneway as 1 | -1) : Math.random() < 0.5 ? 1 : -1
   }

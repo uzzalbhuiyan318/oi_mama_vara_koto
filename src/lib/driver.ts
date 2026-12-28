@@ -20,7 +20,8 @@ export interface Streets {
   traffic?(): Other[]
 }
 /** `left` and `right`: how far the vehicle may move over and still be on the road. */
-export interface Lane { at: LngLat; heading: number; left?: number; right?: number }
+/** `along` is the direction of the road itself, whichever way is closer to the vehicle's. */
+export interface Lane { at: LngLat; heading: number; left?: number; right?: number; along?: number }
 export interface Other { at: LngLat; heading: number; v: number; half: number; wide: number }
 
 export const PACES = [1, 2, 4]
@@ -133,6 +134,9 @@ export class Driver extends Vehicle {
   private sinceReport = 0
   private t: number
   private done = false
+  /** Seconds spent against a kerb, and the direction taken to get away from it. */
+  private blocked = 0
+  private away: number | null = null
 
   constructor(at: LngLat, headingDeg: number, kind: VehicleType, path: LngLat[] | null, startedAt: number, streets: Streets, private onStep: (s: Step) => void, private onRouteEnd: () => void) {
     super(at, headingDeg, kind, streets)
@@ -207,13 +211,37 @@ export class Driver extends Vehicle {
     b.step(dt, speed, b.steerTo([aim.p[0] + this.shift[0], aim.p[1] + this.shift[1]]))
   }
 
+  /** Along the road we ran into: the way the route goes, or else the easier turn. */
+  private wayOut(): number | null {
+    const b = this.body
+    // Ask for a road that lies across: the one that ends here fits our direction, but leads nowhere.
+    const l = this.streets.lane(this.at, (this.heading + 90) % 360, 14)
+    if (l?.along === undefined || Math.abs(Math.sin(l.along / DEG - b.heading)) < 0.3) return null
+    // It must be the road we stand on, not one behind a wall at the end of a blind goli.
+    const [left, right] = [l.left ?? 0, l.right ?? 0]
+    const [h, at] = [l.heading / DEG, this.local.fromLngLat(l.at)]
+    const middle: Vec = [at[0] + (Math.cos(h) * (right - left)) / 2, at[1] + (Math.sin(h) * (right - left)) / 2]
+    if (Math.hypot(middle[0] - b.p[0], middle[1] - b.p[1]) > (left + right) / 2 + 1.8) return null
+    const road = l.along / DEG + (Math.cos(l.along / DEG - b.heading) < -0.05 ? Math.PI : 0) // the easier turn
+    const near = this.route?.closest(b.p)
+    if (!near || near.d > 15) return road
+    const to = this.route!.point(near.s + 12).p
+    const way = Math.atan2(to[0] - b.p[0], -(to[1] - b.p[1]))
+    return Math.cos(way - road) < 0 ? wrap(road + Math.PI) : road
+  }
+
   private steerByHand(dt: number) {
     const b = this.body
     const { up, down, left, right } = this.controls
     let want = up && !down ? b.spec.top : down && b.v < 0.2 ? -1.4 : 0
     const turn = Number(right) - Number(left)
     let steer = turn * b.steerLimit(Math.max(b.v, 2.2))
-    if (!turn && b.v > 0.6) {
+    if (turn || want <= 0 || (this.away !== null && Math.abs(wrap(this.away - b.heading)) < 0.35)) this.away = null
+    if (this.away !== null) {
+      // The road ends in another one: take the turn, slowly.
+      steer = Math.sign(wrap(this.away - b.heading)) * b.steerLimit(1)
+      want = this.keepBehind(2.2)
+    } else if (!turn && b.v > 0.6) {
       // Hands off the turn keys: settle into the lane of the road we are on.
       const lane = this.lane(b.p, b.heading, 9)
       if (lane) {
@@ -228,10 +256,18 @@ export class Driver extends Vehicle {
     if (b.v) this.nudge(dt)
     if (!b.v) return
     const kerb = this.streets.kerb(this.at)
+    this.blocked = kerb ? this.blocked : Math.max(0, this.blocked - dt)
     if (kerb) {
       // Slide along the kerb. From further away, for example a start inside a building, drift back to the road.
       const k = this.local.fromLngLat(kerb)
       const [dx, dz] = [k[0] - b.p[0], k[1] - b.p[1]]
+      const [fx, fz] = b.forward()
+      const against = -(dx * fx + dz * fz) / (Math.hypot(dx, dz) || 1)
+      this.blocked = against > 0.6 ? this.blocked + dt : 0
+      if (this.blocked > 0.35 && !turn && up && this.away === null) {
+        this.away = this.wayOut()
+        if (this.away === null) return void (b.v = 0) // a dead end: stop, the wheels do not spin in place
+      }
       const part = Math.min(1, (Math.abs(b.v) * dt + 0.01) / Math.hypot(dx, dz))
       b.p = [b.p[0] + dx * part, b.p[1] + dz * part]
       b.v *= 1 - Math.min(1, 0.8 * dt) // scraping costs speed
