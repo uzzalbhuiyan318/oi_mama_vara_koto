@@ -36,6 +36,7 @@ npm run build    # output in dist/
 - **Day, cloudy, rain and night** in Street view (`src/street/mood.ts`): drifting clouds, and in the rain wet roads, puddles and splashes. The rider picks one; it is not the real weather. Night starts by itself at 6 pm Dhaka time.
 - **Live meter** during the ride, and a comparison with the rate after paying.
 - **Share:** a picture of the trip, made on the device.
+- **First-time guide, Privacy page and problem reports** (`src/Help.tsx`): the guide opens once for new riders, and never over a ride or a shared link. A report holds the kind of problem, the text, the app version, the browser and the language, and no location. `netlify/functions/problems.mts` keeps reports for about six months; nobody can read them through the site. To read them: Netlify, your project, **Blobs**, `problem-reports`. They are filed by day and kind.
 - **বাংলা / English**, and a bell or horn (B key).
 
 ## The three ride views
@@ -63,6 +64,8 @@ No API key, account or card is needed. These are shared community servers with f
 All the addresses are in `src/lib/services.ts`. If search or routing is down, you can still tap the map and record a ride.
 
 ## Privacy
+
+The app says all of this to riders in plain words, in both languages: the Privacy page (`/?privacy` opens it directly). **When you change what is sent or kept, change that page and its date too.**
 
 Trips stay in the browser on your phone, except what you choose to share.
 

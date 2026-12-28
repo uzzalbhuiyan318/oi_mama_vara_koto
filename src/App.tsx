@@ -12,10 +12,11 @@ import { paidFor, type Community } from './lib/community'
 import { findRoute, loadCommunity, loadLanes, lookUp, placeName, sendLanes, sendReport } from './lib/services'
 import { EVERY_S, liveLink, newShare, sendLive, type LiveRide } from './lib/live'
 import { ring } from './lib/sound'
-import { deleteTrip, keepActive, listTrips, loadActive, saveTrip, type ActiveRide, type Trip } from './lib/store'
+import { deleteTrip, eraseAll, keepActive, listTrips, loadActive, saveTrip, type ActiveRide, type Trip } from './lib/store'
 import { addFix, newTrack, type Fix } from './lib/tracker'
 import { DHAKA, RideMap, type View } from './map/RideMap'
 import { vehiclePictures } from './map/vehicles'
+import { HelpLinks, Privacy, ReportProblem, Tour, tourSeen, type Help } from './Help'
 import type { Sharing } from './LiveShare'
 import { BellButton, DrivePad, FarePanel, HistoryPanel, HomePanel, inText, RidePanel, SummaryPanel } from './panels'
 
@@ -83,6 +84,7 @@ export function App() {
   const setPlaces = (p: Places) => (savePlaces(p), setPlacesState(p))
   const [, setLangState] = useState<Lang>('en')
   const [sharing, setSharing] = useState<Sharing>('off')
+  const [help, setHelp] = useState<Help | null>(() => (new URLSearchParams(location.search).has('privacy') ? 'privacy' : null))
   const [trip, setTrip] = useState<Trip | null>(null)
 
   const setScreen = (s: Screen) => {
@@ -455,7 +457,11 @@ export function App() {
     } catch {
       setMapBroken(true)
     }
-    listTrips().then(setTrips, () => {})
+    listTrips().catch(() => []).then((t) => {
+      setTrips(t)
+      // The guide is for new riders: not for someone with trips, in the middle of one, or here to read about privacy.
+      if (!t.length && !loadActive() && !tourSeen() && screenRef.current === 'home') setHelp((h) => h ?? 'tour')
+    })
     void loadCommunity().then(setCommunity)
     void loadLanes().then(setFound)
     const left = loadActive()
@@ -570,6 +576,15 @@ export function App() {
     map.current?.setMood(next)
   }
 
+  async function erase() {
+    if (ride.current?.share) stopSharing()
+    stop.current()
+    ride.current = null
+    keepActive(null)
+    await eraseAll()
+    location.replace('./')
+  }
+
   const bell = () => ring(ride.current?.vehicle ?? 'rickshaw')
 
   // Arrow keys and WASD steer while driving on screen.
@@ -609,6 +624,17 @@ export function App() {
     }
   }, [])
 
+  const changeLang = (l: Lang) => (setLang(l), setLangState(l))
+  const showHelp = (h: Help) => {
+    if (h === 'tour' && screenRef.current !== 'home') home() // it points at the first screen
+    setHelp(h)
+  }
+  const closePrivacy = () => {
+    // The page has its own address, for people who come from a link to it.
+    if (new URLSearchParams(location.search).has('privacy')) history.replaceState(null, '', './')
+    setHelp(null)
+  }
+
   const alert = tr(notice) || (mapBroken ? tr('The map could not load. Check your internet connection. Ride tracking still works.') : '')
 
   return (
@@ -640,7 +666,7 @@ export function App() {
             onPick={(w) => (pickingRef.current = w)} destination={destination} onDestination={chooseDestination}
             near={() => from?.at ?? map.current?.center() ?? DHAKA} suggestion={suggestion} agreed={agreed} onAgreed={setAgreed} busy={busy}
             onLocate={locate} onStart={(typed) => start(false, typed)} onDemo={() => start(true)}
-            trips={trips} quote={quote} community={community} places={places} onPlaces={setPlaces} onLang={(l) => (setLang(l), setLangState(l))} onHistory={() => setScreen('history')}
+            trips={trips} quote={quote} community={community} places={places} onPlaces={setPlaces} onLang={changeLang} onHistory={() => setScreen('history')}
           />
         )}
         {screen === 'ride' && live && <RidePanel ride={live} left={left} sharing={sharing} onShare={startSharing} onStopShare={stopSharing} routeLength={routeLength} auto={auto} pace={pace} onAuto={toggleAuto} onPace={changePace} onScreen={driveOnScreen} onEnd={() => finish(false)} />}
@@ -651,7 +677,11 @@ export function App() {
           <SummaryPanel key={trip.id} onTell={() => tellOthers(trip)} onAddLanes={() => addLanes(trip)} trip={trip} pic={pics?.[trip.vehicle]} onNew={home} onHistory={() => setScreen('history')} onDelete={() => removeTrip(trip)} />
         )}
         {screen === 'history' && <HistoryPanel trips={trips} pics={pics} onOpen={openTrip} onBack={home} />}
+        <HelpLinks all={screen === 'home' || screen === 'history'} onHelp={showHelp} />
       </main>
+      {help === 'tour' && <Tour onClose={() => setHelp(null)} onDemo={() => void start(true)} onLang={changeLang} />}
+      {help === 'privacy' && <Privacy onClose={closePrivacy} onErase={() => void erase()} onLang={changeLang} onReport={() => setHelp('report')} />}
+      {help === 'report' && <ReportProblem onClose={() => setHelp(null)} onPrivacy={() => setHelp('privacy')} />}
     </div>
   )
 }

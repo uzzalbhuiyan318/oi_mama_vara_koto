@@ -1,3 +1,4 @@
+import type { Problem } from './problem'
 import { cellOf, checkReport, type Community, type Report } from './community'
 import { lang } from './i18n'
 import { findPlace, isShortLink, readHint, type Sources } from './findPlace'
@@ -115,6 +116,15 @@ export function reportOf(t: Trip): Report | null {
 
 export async function sendReport(t: Trip): Promise<boolean> {
   return post('/api/fares', { ...reportOf(t), id: t.id.replace(/-/g, '').slice(0, 12) })
+}
+
+export async function sendProblem(p: Problem): Promise<'sent' | 'failed' | 'many'> {
+  try {
+    const r = await fetch('/api/problems', { method: 'POST', body: JSON.stringify(p), signal: AbortSignal.timeout(12_000) })
+    return r.status === 201 ? 'sent' : r.status === 429 ? 'many' : 'failed'
+  } catch {
+    return 'failed'
+  }
 }
 
 async function post(url: string, body: object): Promise<boolean> {

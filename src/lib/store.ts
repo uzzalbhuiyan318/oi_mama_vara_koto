@@ -66,6 +66,18 @@ export const saveTrip = (t: Trip) => run('readwrite', (s) => s.put(t))
 export const deleteTrip = (id: string) => run('readwrite', (s) => s.delete(id))
 export const listTrips = async () => (await run<Trip[]>('readonly', (s) => s.getAll())).sort((a, b) => b.startedAt - a.startedAt)
 
+/** Everything the app has kept on this phone. */
+export async function eraseAll() {
+  await run('readwrite', (s) => s.clear()).catch(() => {})
+  // The saved copy of the app itself also remembers which links were opened.
+  if ('caches' in globalThis) await caches.keys().then((ks) => Promise.all(ks.map((k) => caches.delete(k)))).catch(() => {})
+  try {
+    for (const k of Object.keys(localStorage)) if (k.startsWith('vara-koto')) localStorage.removeItem(k)
+  } catch {
+    // storage blocked: nothing was kept
+  }
+}
+
 // The ride in progress survives a reload, a crash or the browser dropping the tab.
 const ACTIVE = 'vara-koto-active'
 export function keepActive(r: ActiveRide | null) {
