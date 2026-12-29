@@ -1,10 +1,12 @@
-import type { Config } from '@netlify/functions'
+import type { Config, Context } from '@netlify/functions'
 import { readTripLink, SITE, tripLine } from '../../src/lib/tripLink'
+import { busy, tooMany } from '../shared/guard'
 
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`)
 
 /** The page behind a shared trip: a card for Facebook, X and the like. People go straight on to the app. */
-export default async (req: Request) => {
+export default async (req: Request, { ip }: Context) => {
+  if (tooMany(ip, 60)) return busy()
   const url = new URL(req.url)
   const trip = readTripLink(url.searchParams)
   if (!trip) return Response.redirect(`https://${SITE}/`, 302)

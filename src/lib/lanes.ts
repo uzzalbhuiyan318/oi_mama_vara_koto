@@ -7,7 +7,7 @@ import { alongPath, distanceM, pathLength, pointAlong, type LngLat } from './geo
 
 export interface Lane { path: LngLat[]; trips: number }
 
-/** One phone can be wrong. A lane is shown to others only when this many trips agree. */
+/** One phone can be wrong. A lane is shown to others only when this many people agree. */
 export const MIN_TRIPS = 3
 export const MIN_LANE_M = 60
 const MAX_LANE_M = 3000
@@ -65,21 +65,23 @@ const agree = (a: LngLat[], b: LngLat[]) => {
   return Math.max(...d) <= 30 && d.reduce((s, x) => s + x, 0) / d.length <= 15
 }
 
-/** Puts reports of the same lane together, whichever way they were ridden, and averages out the GPS error. */
-export function mergeLanes(paths: LngLat[][]): Lane[] {
-  const groups: LngLat[][][] = []
-  for (const path of paths) {
+/** Puts reports of the same lane together, whichever way they were ridden, and averages out the GPS error. `who` says whose each one is: somebody counts once. */
+export function mergeLanes(paths: LngLat[][], who?: string[]): Lane[] {
+  const groups: (LngLat[][] & { who?: Set<string> })[] = []
+  for (const [n, path] of paths.entries()) {
     const s = sample(path)
     const back = [...s].reverse()
     let home = false
     for (const g of groups) {
       const same = agree(g[0], s) ? s : agree(g[0], back) ? back : null
       if (!same) continue
-      g.push(same)
       home = true
+      if (who && g.who!.has(who[n])) break
+      g.who?.add(who![n])
+      g.push(same)
       break
     }
-    if (!home) groups.push([s])
+    if (!home) groups.push(Object.assign([s], who && { who: new Set([who[n]]) }))
   }
   return groups.map((g) => ({
     trips: g.length,

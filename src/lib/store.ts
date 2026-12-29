@@ -90,7 +90,9 @@ export function keepActive(r: ActiveRide | null) {
 }
 export function loadActive(): ActiveRide | null {
   try {
-    return JSON.parse(localStorage.getItem(ACTIVE) ?? 'null')
+    const r = JSON.parse(localStorage.getItem(ACTIVE) ?? 'null')
+    // Something half written must not keep the app from opening.
+    return r?.id && r.vehicle && r.startedAt && Array.isArray(r.track?.path) ? r : null
   } catch {
     return null
   }

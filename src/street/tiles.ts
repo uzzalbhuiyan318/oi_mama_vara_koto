@@ -1,3 +1,4 @@
+import { giveUp } from '../lib/signals'
 import { VectorTile, type VectorTileFeature } from '@mapbox/vector-tile'
 import { PbfReader } from 'pbf'
 import type { LngLat } from '../lib/geo'
@@ -76,7 +77,7 @@ const tileTemplate = () =>
 
 export async function loadTile(tx: number, ty: number, local: Local): Promise<StreetTile> {
   const url = (await tileTemplate()).replace('{z}', String(Z)).replace('{x}', String(tx)).replace('{y}', String(ty))
-  const res = await fetch(url, { signal: AbortSignal.timeout(20_000) })
+  const res = await fetch(url, { signal: giveUp(20_000) })
   if (!res.ok) throw new Error(`HTTP ${res.status}`)
   const vt = new VectorTile(new PbfReader(new Uint8Array(await res.arrayBuffer())))
   const out: StreetTile = { key: `${tx}/${ty}`, roads: [], buildings: [], green: [], water: [], viaducts: [], signs: [], names: [] }

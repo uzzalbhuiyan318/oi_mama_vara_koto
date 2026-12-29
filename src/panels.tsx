@@ -216,7 +216,12 @@ export function HomePanel(p: {
     p.onStart({ from: p.from ? '' : typed('#from'), to: p.destination ? '' : typed('#destination') })
   }
   return (
-    <form onSubmit={submit}>
+    // The sheet is taller while a place is typed. The box keeps its focus until a tap has landed, so no button moves away from the finger.
+    <form
+      onSubmit={submit}
+      onMouseDown={(e) => (e.target as Element).closest('button, label') && e.preventDefault()}
+      onClick={(e) => (e.target as Element).closest('button') && (document.activeElement as HTMLElement | null)?.blur()}
+    >
       <header className="title">
         <h1 lang="bn">ওই মামা, ভাড়া কত?</h1>
         <button type="button" className="lang" lang={lang === 'bn' ? 'en' : 'bn'} onClick={() => p.onLang(lang === 'bn' ? 'en' : 'bn')}>{lang === 'bn' ? 'English' : 'বাংলা'}</button>
@@ -362,7 +367,7 @@ export function RidePanel({ left, sharing, onShare, onStopShare, ride, routeLeng
         {metered && <Fact label={tr('Meter')} value={taka(meter(track.distance))} />}
       </dl>
       {left !== null && <p><strong>{tr('{d} left, about {t}', { d: formatDistance(left), t: minutes(left, ride.vehicle) })}</strong></p>}
-      <p className="hint">
+      <p className="hint way">
         {[
           tr('From {p}', { p: inText(placeText(ride.from)) }),
           routeLength && tr('route is about {d}', { d: formatDistance(routeLength) }),
@@ -492,7 +497,7 @@ function TellOthers({ trip, onTell }: { trip: Trip; onTell(): Promise<boolean> }
 function NewLane({ trip, onAdd }: { trip: Trip; onAdd(): Promise<boolean> }) {
   const [state, setState] = useState<'ask' | 'busy' | 'failed'>('ask')
   if (!trip.lanes?.length) return null
-  if (trip.lanesShared) return <p className="verdict" role="status">{tr('Thank you! Everyone will see this lane once {n} trips agree.', { n: MIN_TRIPS })}</p>
+  if (trip.lanesShared) return <p className="verdict" role="status">{tr('Thank you! Everyone will see this lane once {n} riders agree.', { n: MIN_TRIPS })}</p>
   const add = async () => {
     setState('busy')
     if (!(await onAdd())) setState('failed')

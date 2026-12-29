@@ -40,7 +40,7 @@ export const BN: Record<string, string> = {
   'Help the next rider': 'পরের যাত্রীকে সাহায্য করুন', 'Tell others you paid {t}. Only the area, distance, vehicle and month are sent, never your name or exact place.': 'আপনি {t} দিয়েছেন, সেটা অন্যদের জানান। শুধু এলাকা, দূরত্ব, বাহন আর মাস যাবে। নাম বা সঠিক ঠিকানা যাবে না।',
   'You found a lane that is not on the map!': 'আপনি এমন একটা গলি পেয়েছেন, যা ম্যাপে নেই!',
   'It is {d} long and is drawn as a green dashed line. Add it so other riders can use it. Only this lane is sent, not where you started or ended.': 'গলিটা {d} লম্বা, ম্যাপে সবুজ কাটা দাগে দেখানো আছে। যোগ করলে অন্যরাও ব্যবহার করতে পারবেন। শুধু এই গলিটাই যাবে, আপনার শুরু বা শেষের জায়গা যাবে না।',
-  'Add to the map': 'ম্যাপে যোগ করুন', 'Thank you! Everyone will see this lane once {n} trips agree.': 'ধন্যবাদ! {n}টি যাত্রায় মিললে সবাই এই গলি দেখতে পাবেন।',
+  'Add to the map': 'ম্যাপে যোগ করুন', 'Thank you! Everyone will see this lane once {n} riders agree.': 'ধন্যবাদ! {n} জন যাত্রীর সঙ্গে মিললে সবাই এই গলি দেখতে পাবেন।',
   'Shortcut found by riders: {d} shorter': 'যাত্রীদের পাওয়া শর্টকাট: {d} কম',
   'rickshaw': 'রিকশা', 'Day': 'দিন', 'Night': 'রাত', 'Cloudy': 'মেঘলা', 'Rain': 'বৃষ্টি', '{n} min': '{n} মিনিট', 'usually {t}': 'সাধারণত {t}',
   'Home': 'বাসা', 'Work': 'অফিস', 'Clear': 'মুছুন', 'Save as Home': 'বাসা হিসেবে রাখুন', 'Save as Work': 'অফিস হিসেবে রাখুন', 'Saved as Home': 'বাসা রাখা হয়েছে', 'Saved as Work': 'অফিস রাখা হয়েছে',
@@ -131,14 +131,14 @@ export const BN: Record<string, string> = {
   ': the link holds the vara and distance, and the place names if you choose to show them.': ': লিংকে ভাড়া আর দূরত্ব থাকে। আপনি চাইলে জায়গার নামও থাকে।',
   'A problem report': 'সমস্যার রিপোর্ট',
   ': what you write, the app version, your phone or browser type and your language. Reports older than about six months are erased.': ': আপনি যা লেখেন, অ্যাপের ভার্সন, ফোন বা ব্রাউজারের ধরন আর ভাষা। প্রায় ছয় মাসের পুরোনো রিপোর্ট মুছে ফেলা হয়।',
-  'Shared varas, lanes and reports carry no name, so we cannot tell which ones are yours and cannot remove just yours later.': 'শেয়ার করা ভাড়া, গলি আর রিপোর্টে কোনো নাম থাকে না। তাই কোনটা আপনার তা আমরা জানি না, আর পরে শুধু আপনারটা মুছতেও পারব না।',
+  'Shared varas, lanes and reports carry no name. Each gets a secret code made from your internet address, only so that one person cannot send many fake ones. The key to these codes changes every month and the old one is erased. So we cannot tell which ones are yours, and cannot remove just yours later.': 'শেয়ার করা ভাড়া, গলি আর রিপোর্টে কোনো নাম থাকে না। একজন যেন অনেক ভুয়া তথ্য পাঠাতে না পারে, শুধু সেজন্য আপনার ইন্টারনেট ঠিকানা থেকে একটা গোপন কোড বানানো হয়। এই কোডের চাবি প্রতি মাসে বদলায়, আর পুরোনো চাবি মুছে ফেলা হয়। তাই কোনটা আপনার তা আমরা জানি না, আর পরে শুধু আপনারটা মুছতেও পারব না।',
   'Erase your data': 'আপনার তথ্য মুছুন',
   'This removes your trips, saved places and choices from this phone. It cannot be undone.': 'এতে এই ফোন থেকে আপনার যাত্রা, সেভ করা জায়গা আর পছন্দগুলো মুছে যাবে। পরে আর ফেরানো যাবে না।',
   'Erase all your trips and saved places from this phone?': 'এই ফোন থেকে আপনার সব যাত্রা আর সেভ করা জায়গা মুছে দেবেন?',
   'Erase everything on this phone': 'এই ফোনের সব মুছে দিন',
   'Questions about privacy?': 'গোপনীয়তা নিয়ে প্রশ্ন আছে?',
   'Write to us': 'আমাদের লিখুন',
-  'Last changed: 28 December 2026': 'শেষ পরিবর্তন: ২৮ ডিসেম্বর ২০২৬',
+  'Last changed: 29 December 2026': 'শেষ পরিবর্তন: ২৯ ডিসেম্বর ২০২৬',
 }
 
 function saved(): Lang {

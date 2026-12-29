@@ -58,6 +58,7 @@ describe('sharing lanes', () => {
   })
   it('counts trips on the same lane together, both ways, and keeps others apart', () => {
     const other = lane(0).map((p) => at(local.fromLngLat(p)[0] + 80, local.fromLngLat(p)[1]))
+    expect(mergeLanes([lane(0), lane(1), lane(2)], ['me', 'me', 'you'])[0].trips).toBe(2)
     const merged = mergeLanes([lane(0), [...lane(1)].reverse(), lane(2), other])
     expect(merged.map((l) => l.trips)).toEqual([3, 1])
   })

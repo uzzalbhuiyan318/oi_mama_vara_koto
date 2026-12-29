@@ -71,12 +71,16 @@ Trips stay in the browser on your phone, except what you choose to share.
 
 A live link holds a random 128-bit number. While sharing is on, our server keeps only the latest stretch of the ride, and anyone with the link can read it. Ending the journey or tapping Stop sharing erases the position. If the app closes without ending, the position stops being shown two hours after the last update, and leftovers are erased within days, when others start sharing.
 
+Shared varas, lanes and problem reports get a short code made from the sender's internet address with a secret that is new every month (`netlify/shared/guard.ts`). It only shows that two reports about the same thing came from one connection. Old secrets are erased.
+
 When a real ride is paid, a tick box (on at first, and remembered when turned off) adds the vara to the average for other riders. Only the area, distance, vehicle, vara and month are sent. A Google Maps short link that is pasted in goes through our server to Google, because the browser cannot open it by itself; nothing of it is stored.
 
 Clearing browser data deletes your saved trips. Search text, and the start, end and tapped points, are sent to the services above to find names and routes; the GPS path of the ride is not. Map requests reveal the area being viewed.
 
 ## Known limits
 
+- Netlify was seen not to apply the functions' `rateLimit`, so `netlify/shared/guard.ts` counts requests itself. That protects the shared data, but every request still reaches a function and uses a little credit.
+- Averages and lanes need three different internet connections. Riders behind one shared address count as one, so an average can take longer to appear. Somebody with several connections could still send false reports.
 - Keep the app open during a ride. Browsers stop GPS when the screen locks or you switch apps.
 - Many buildings in Bangladesh have no recorded height, so they are drawn at a default height.
 

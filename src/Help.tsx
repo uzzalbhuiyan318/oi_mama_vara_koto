@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { lang, tr, type Lang } from './lib/i18n'
 import { KINDS, MAX_TEXT, type Kind } from './lib/problem'
+import { sideBySide } from './lib/location'
 import { sendProblem } from './lib/services'
 
 /* The first-time guide, the privacy page and the problem report. They open over whatever the rider is doing. */
@@ -76,7 +77,9 @@ export function Tour({ onClose, onDemo, onLang }: { onClose(): void; onDemo(): v
   }
   // The card goes where there is more room: above or below what it talks about.
   const above = hole && hole.top > innerHeight - hole.top - hole.height
-  const place = !hole ? undefined : above ? { bottom: innerHeight - hole.top + 12 } : { top: hole.top + hole.height + 12 }
+  // On a phone held sideways there is only room beside it.
+  const beside = hole && innerHeight <= 480 && sideBySide()
+  const place = !hole ? undefined : beside ? { left: hole.left + hole.width + 12, top: 12 } : above ? { bottom: innerHeight - hole.top + 12 } : { top: hole.top + hole.height + 12 }
   return (
     <Over name="tour" label={tr('How it works')} onClose={close}>
       {hole ? <i className="hole" style={hole} /> : <i className="dim" />}
@@ -195,14 +198,14 @@ export function Privacy({ onClose, onErase, onLang, onReport }: { onClose(): voi
           <li><strong>{tr('A trip on social media')}</strong>{tr(': the link holds the vara and distance, and the place names if you choose to show them.')}</li>
           <li><strong>{tr('A problem report')}</strong>{tr(': what you write, the app version, your phone or browser type and your language. Reports older than about six months are erased.')}</li>
         </ul>
-        <p>{tr('Shared varas, lanes and reports carry no name, so we cannot tell which ones are yours and cannot remove just yours later.')}</p>
+        <p>{tr('Shared varas, lanes and reports carry no name. Each gets a secret code made from your internet address, only so that one person cannot send many fake ones. The key to these codes changes every month and the old one is erased. So we cannot tell which ones are yours, and cannot remove just yours later.')}</p>
 
         <h2>{tr('Erase your data')}</h2>
         <p>{tr('This removes your trips, saved places and choices from this phone. It cannot be undone.')}</p>
         <button type="button" className="second" onClick={() => confirm(tr('Erase all your trips and saved places from this phone?')) && onErase()}>{tr('Erase everything on this phone')}</button>
 
         <p className="hint">{tr('Questions about privacy?')} <button type="button" className="link" onClick={onReport}>{tr('Write to us')}</button></p>
-        <p className="hint">{tr('Last changed: 28 December 2026')}</p>
+        <p className="hint">{tr('Last changed: 29 December 2026')}</p>
       </article>
     </Over>
   )

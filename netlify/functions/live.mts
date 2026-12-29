@@ -1,6 +1,7 @@
 import { getStore } from '@netlify/blobs'
-import type { Config } from '@netlify/functions'
+import type { Config, Context } from '@netlify/functions'
 import { checkRide, dayOf, isLiveId, isLiveKey, KEEP_MS, type LiveRide } from '../../src/lib/live'
+import { busy, tooMany } from '../shared/guard'
 
 /** `k` is a fingerprint of the rider's key: only they can move or end their ride. Without `ride` it has ended. */
 interface Saved { k: string; t: number; ride?: LiveRide }
@@ -63,8 +64,8 @@ async function write(req: Request, later: (p: Promise<unknown>) => void) {
   return modified || !ride ? Response.json({ ok: true }, fresh) : say('Changed meanwhile', 409)
 }
 
-export default async (req: Request, context?: { waitUntil?(p: Promise<unknown>): void }) =>
-  req.method === 'POST' ? write(req, (p) => (context?.waitUntil ? context.waitUntil(p) : void p)) : read(new URL(req.url))
+export default async (req: Request, context: Context) =>
+  tooMany(context.ip, 200) ? busy() : req.method === 'POST' ? write(req, (p) => (context.waitUntil ? context.waitUntil(p) : void p)) : read(new URL(req.url))
 
 export const config: Config = {
   path: '/api/live',

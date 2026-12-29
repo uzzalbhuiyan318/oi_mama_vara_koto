@@ -1,3 +1,4 @@
+import { giveUp } from './signals'
 import type { LngLat, VehicleType } from './geo'
 import { SITE } from './tripLink'
 
@@ -53,7 +54,7 @@ export function checkRide(b: any): LiveRide | null {
 
 /** Points of `next` that come after what was already seen. */
 export function newPoints(seen: LngLat | undefined, next: LngLat[]): LngLat[] {
-  const i = seen ? next.findLastIndex((p) => p[0] === seen[0] && p[1] === seen[1]) : -1
+  const i = seen ? next.map((p) => p[0] === seen[0] && p[1] === seen[1]).lastIndexOf(true) : -1
   return next.slice(i + 1)
 }
 
@@ -61,7 +62,7 @@ export type Answer = { state: 'live'; ride: LiveRide; age: number } | { state: '
 
 export async function readLive(id: string): Promise<Answer> {
   try {
-    const r = await fetch(`/api/live?id=${id}`, { signal: AbortSignal.timeout(10_000), cache: 'no-store' })
+    const r = await fetch(`/api/live?id=${id}`, { signal: giveUp(10_000), cache: 'no-store' })
     if (r.status === 404) return { state: 'missing' }
     if (r.status === 410) return { state: 'ended' }
     if (!r.ok) return { state: 'offline' }
@@ -76,7 +77,7 @@ export async function readLive(id: string): Promise<Answer> {
 /** `ride` null ends the sharing and removes the position. It goes out even while the rider is switching to another app. */
 export async function sendLive(s: Share, ride: LiveRide | null): Promise<boolean> {
   try {
-    const r = await fetch('/api/live', { method: 'POST', keepalive: true, signal: AbortSignal.timeout(10_000), body: JSON.stringify({ ...s, ...(ride ? { ride: packRide(ride) } : { end: true }) }) })
+    const r = await fetch('/api/live', { method: 'POST', keepalive: true, signal: giveUp(10_000), body: JSON.stringify({ ...s, ...(ride ? { ride: packRide(ride) } : { end: true }) }) })
     return r.ok
   } catch {
     return false

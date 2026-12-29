@@ -3,7 +3,7 @@ import { Driver, GpsFollower, type Controls } from './lib/driver'
 import { distanceM, formatDistance, pathLength, pointAlong, type LngLat, type Place, type VehicleType } from './lib/geo'
 import { fareRange, inDhaka, roughRoad, suggestFare } from './lib/fare'
 import { placeText, setLang, tr, type Lang } from './lib/i18n'
-import { holdScreen, isPhone, locateOnce, watchGps, type GpsProblem } from './lib/location'
+import { holdScreen, isPhone, locateOnce, watchGps, type GpsProblem, sideBySide } from './lib/location'
 import { findLanes } from './lib/findLanes'
 import { MIN_LANE_M, takeShortcuts, type Lane } from './lib/lanes'
 import { loadPlaces, metresLeft, savePlaces, withRecent, type Places } from './lib/extras'
@@ -41,6 +41,16 @@ export interface Start extends Place { live: boolean }
 export interface Quote { key: string; metres: number | null; rough: boolean; path: LngLat[] | null; inDhaka: boolean; from: LngLat; to: LngLat; saved: number }
 const quoteKey = (a: LngLat, b: LngLat) => `${a}|${b}`
 type Screen = 'home' | 'ride' | 'fare' | 'summary' | 'history'
+
+/** The map moves the vehicle with every picture it draws. Without a map, a clock does. */
+function driveUnseen(d: Driver) {
+  let then = performance.now()
+  return setInterval(() => {
+    const now = performance.now()
+    d.frame(Math.min(0.5, (now - then) / 1000))
+    then = now
+  }, 100)
+}
 
 export function App() {
   const holder = useRef<HTMLDivElement>(null)
@@ -163,25 +173,26 @@ export function App() {
     setNotice(r.demo ? '' : 'Finding your GPS position…')
     map.current?.showMe(null)
     map.current?.showRoute(path ?? [])
+    // Without a map (no 3D on this phone) the ride is still followed and measured.
     const m = map.current
-    if (!m) return
+    const streets = m?.streets ?? { lane: () => null, kerb: () => null }
     // On screen the ride begins on the road itself, not inside the building the rider may be in.
     const at = r.track.path.at(-1) ?? (r.demo ? path?.[0] : undefined) ?? from?.at ?? path?.[0] ?? DHAKA
     const heading = path && r.track.path.length < 2 ? pointAlong(path, 1).heading : r.track.heading
-    m.showStart(r.track.path[0] ?? at)
+    m?.showStart(r.track.path[0] ?? at)
 
     stop.current()
     const release = holdScreen()
     let end: () => void
     if (r.demo) {
       const d = (driver.current = new Driver(
-        at, heading, r.vehicle, path, r.track.last?.t ?? r.startedAt, m.streets,
+        at, heading, r.vehicle, path, r.track.last?.t ?? r.startedAt, streets,
         (s) => {
-          record({ at: s.at, t: s.t, acc: 5, speed: s.speed })
+          record({ at: s.at, t: s.t, acc: 0, speed: s.speed })
           setAuto(s.auto)
           const now = ride.current
           if (!now || now.endedAt) return
-          m.showTrail(now.track.path)
+          m?.showTrail(now.track.path)
           // Driving by itself, it goes on to the very end of the route and stops there.
           if (!s.auto) checkArrival(s.at, ARRIVED_ON_SCREEN_M)
         },
@@ -189,11 +200,15 @@ export function App() {
       ))
       setAuto(d.auto)
       setPace(d.pace)
-      m.startRide(r.vehicle, at, heading, d)
-      end = () => (driver.current = null)
+      m?.startRide(r.vehicle, at, heading, d)
+      const alone = m ? 0 : driveUnseen(d)
+      end = () => {
+        clearInterval(alone)
+        driver.current = null
+      }
     } else {
-      const g = (gps.current = new GpsFollower(at, heading, r.vehicle, m.streets))
-      m.startRide(r.vehicle, at, heading, g)
+      const g = (gps.current = new GpsFollower(at, heading, r.vehicle, streets))
+      m?.startRide(r.vehicle, at, heading, g)
       const unwatch = watchGps(onGps, (p) => setNotice(GPS_TEXT[p]))
       end = () => {
         unwatch()
@@ -474,7 +489,19 @@ export function App() {
         setLive(left)
         map.current?.endRide(left.track.path)
         setScreen('fare')
-      } else follow(left, null)
+      } else {
+        follow(left, null)
+        const at = left.track.last?.at
+        if (at && left.destination) {
+          // The phone closed the page during the ride: find the rest of the way again.
+          void findRoute(at, left.destination.at).then((way) => {
+            if (!way || ride.current?.id !== left.id || ride.current.endedAt || route.current) return
+            route.current = way.path
+            map.current?.showRoute(way.path)
+            setLive({ ...ride.current })
+          })
+        }
+      }
     } else {
       // Only look up the position unasked when permission was already given.
       navigator.permissions?.query({ name: 'geolocation' }).then((p) => p.state === 'granted' && void locate(), () => {})
@@ -509,7 +536,7 @@ export function App() {
     return () => void (gone = true)
   }, [a, b])
 
-  // The rider's own finds work for them at once. Everyone else's wait until enough trips agree.
+  // The rider's own finds work for them at once. Everyone else's wait until enough people agree.
   useEffect(() => {
     lanes.current = [...found.map((l) => l.path), ...trips.flatMap((t) => t.lanes ?? [])].filter((l) => pathLength(l) >= MIN_LANE_M)
     void map.current?.showLanes(lanes.current)
@@ -611,7 +638,7 @@ export function App() {
   useEffect(() => {
     const el = sheet.current!
     const fit = () => {
-      const wide = innerWidth >= 860
+      const wide = sideBySide()
       el.parentElement!.style.setProperty('--sheet', `${wide ? 0 : el.offsetHeight}px`)
       map.current?.setPadding(wide ? { left: el.offsetWidth + 24, bottom: 0, top: 0, right: 0 } : { left: 0, right: 0, top: 40, bottom: Math.min(el.offsetHeight, innerHeight * 0.82) })
     }
@@ -634,6 +661,24 @@ export function App() {
     if (new URLSearchParams(location.search).has('privacy')) history.replaceState(null, '', './')
     setHelp(null)
   }
+
+  // The keyboard covers half of a phone. Lift the sheet above it, and bring the search box and its answers into view.
+  useEffect(() => {
+    const el = sheet.current!
+    const vv = window.visualViewport
+    const lift = () => {
+      const keys = vv && vv.scale < 1.05 ? innerHeight - vv.height - vv.offsetTop : 0
+      el.style.setProperty('--keys', `${keys > 80 ? Math.round(keys) : 0}px`)
+      if ((!sideBySide() || innerHeight <= 480) && el.querySelector('.search input:focus')) el.querySelector('.field:focus-within')?.scrollIntoView({ block: 'start' })
+    }
+    const typing = () => setTimeout(lift, 60) // after the page has made room
+    vv?.addEventListener('resize', lift)
+    el.addEventListener('focusin', typing)
+    return () => {
+      vv?.removeEventListener('resize', lift)
+      el.removeEventListener('focusin', typing)
+    }
+  }, [])
 
   const alert = tr(notice) || (mapBroken ? tr('The map could not load. Check your internet connection. Ride tracking still works.') : '')
 

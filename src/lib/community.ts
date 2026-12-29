@@ -7,10 +7,12 @@ import type { LngLat, VehicleType } from './geo'
  */
 
 export interface Report { vehicle: VehicleType; metres: number; fare: number; from: string; to: string }
+/** `area` and `band` are codes made by our server: equal for two reports about the same areas, or the same length, from one connection. */
+export interface Filed extends Report { area: string; band: string }
 export interface Paid { low: number; mid: number; high: number; count: number }
 export interface Community { areas: Record<string, Paid>; bands: Record<string, Paid>; total: number }
 
-/** Fewer than this is shown to nobody: it would be a guess, and could point to one person's trip. */
+/** So many different people. Fewer is shown to nobody: it would be a guess, and could point to one person's trip. */
 export const MIN_REPORTS = 3
 const VEHICLES: VehicleType[] = ['rickshaw', 'tesla']
 const CELL = /^\d{4}_\d{4}$/
@@ -33,10 +35,11 @@ export function checkReport(raw: unknown): Report | null {
 }
 
 /** The whole report lives in its storage key, so reading many needs only a listing. */
-export const toKey = (r: Report, month: string, id: string) => `v1/${month}/${r.vehicle}/${r.metres}/${r.fare}/${r.from}/${r.to}/${id}`
-export function fromKey(key: string): Report | null {
-  const [, , vehicle, metres, fare, from, to] = key.split('/')
-  return checkReport({ vehicle, metres, fare, from, to })
+export const toKey = (r: Filed, month: string, id: string) => `v2/${month}/${r.vehicle}/${r.metres}/${r.fare}/${r.from}/${r.to}/${r.area}/${r.band}/${id}`
+export function fromKey(key: string): Filed | null {
+  const [, , vehicle, metres, fare, from, to, area, band, id] = key.split('/')
+  const r = id ? checkReport({ vehicle, metres, fare, from, to }) : null
+  return r && { ...r, area, band }
 }
 
 export const areaKey = (v: VehicleType, a: string, b: string) => `${v}|${[a, b].sort().join('|')}`
@@ -49,14 +52,19 @@ function summary(fares: number[]): Paid {
   return { low: at(0.25), mid: at(0.5), high: at(0.75), count: s.length }
 }
 
-export function summarize(reports: Report[]): Community {
-  const groups = { areas: new Map<string, number[]>(), bands: new Map<string, number[]>() }
-  const put = (m: Map<string, number[]>, k: string, fare: number) => void (m.get(k)?.push(fare) ?? m.set(k, [fare]))
-  for (const r of reports) {
-    put(groups.areas, areaKey(r.vehicle, r.from, r.to), r.fare)
-    put(groups.bands, bandKey(r.vehicle, r.metres), r.fare)
+/** However often somebody reports the same trip, they count as one person, with their own middle fare. */
+export function summarize(reports: Filed[]): Community {
+  type Group = Map<string, Map<string, number[]>>
+  const groups: { areas: Group; bands: Group } = { areas: new Map(), bands: new Map() }
+  const put = (g: Group, k: string, who: string, fare: number) => {
+    const people = g.get(k) ?? new Map<string, number[]>()
+    g.set(k, people.set(who, [...(people.get(who) ?? []), fare]))
   }
-  const pack = (m: Map<string, number[]>) => Object.fromEntries([...m].filter(([, f]) => f.length >= MIN_REPORTS).map(([k, f]) => [k, summary(f)]))
+  for (const r of reports) {
+    put(groups.areas, areaKey(r.vehicle, r.from, r.to), r.area, r.fare)
+    put(groups.bands, bandKey(r.vehicle, r.metres), r.band, r.fare)
+  }
+  const pack = (g: Group) => Object.fromEntries([...g].filter(([, p]) => p.size >= MIN_REPORTS).map(([k, p]) => [k, summary([...p.values()].map((f) => summary(f).mid))]))
   return { areas: pack(groups.areas), bands: pack(groups.bands), total: reports.length }
 }
 

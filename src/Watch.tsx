@@ -1,3 +1,4 @@
+import { sideBySide } from './lib/location'
 import { useEffect, useRef, useState } from 'react'
 import { GpsFollower } from './lib/driver'
 import { mapLink, minutesFor } from './lib/extras'
@@ -67,7 +68,7 @@ export function Watch({ id }: { id: string }) {
     document.addEventListener('visibilitychange', back)
     const clock = setInterval(() => setNow(Date.now()), 1000)
     const fit = () => {
-      const [el, wide] = [sheet.current!, innerWidth >= 860]
+      const [el, wide] = [sheet.current!, sideBySide()]
       m?.setPadding(wide ? { left: el.offsetWidth + 24, bottom: 0, top: 0, right: 0 } : { left: 0, right: 0, top: 40, bottom: el.offsetHeight })
     }
     const ro = new ResizeObserver(fit)

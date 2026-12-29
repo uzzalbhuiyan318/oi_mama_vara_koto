@@ -52,3 +52,6 @@ export function holdScreen(): () => void {
 
 /** Computers know only roughly where they are, and they do not travel. */
 export const isPhone = () => matchMedia('(pointer: coarse)').matches
+
+/** Room for the sheet beside the map instead of below it: computers, and phones held sideways. The same as in styles.css. */
+export const sideBySide = () => matchMedia('(min-width: 860px), (min-width: 560px) and (max-height: 480px)').matches

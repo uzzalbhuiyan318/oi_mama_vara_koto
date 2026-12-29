@@ -1,3 +1,4 @@
+import { giveUp } from './signals'
 import type { Problem } from './problem'
 import { cellOf, checkReport, type Community, type Report } from './community'
 import { lang } from './i18n'
@@ -22,8 +23,7 @@ const ROUTERS = [
 const BANGLADESH = '88.0,20.5,92.7,26.7'
 
 async function getJson(url: string, signal?: AbortSignal, ms = 10_000) {
-  const timeout = AbortSignal.timeout(ms)
-  const res = await fetch(url, { signal: signal ? AbortSignal.any([signal, timeout]) : timeout })
+  const res = await fetch(url, { signal: giveUp(ms, signal) })
   if (!res.ok) throw new Error(`HTTP ${res.status}`)
   return res.json()
 }
@@ -42,7 +42,7 @@ const sources = (near: LngLat, signal: AbortSignal): Sources => ({
 })
 
 /** The best place for what the rider typed or pasted, so a journey can start without choosing from a list. */
-export const lookUp = (text: string, near: LngLat) => findPlace(text, near, sources(near, AbortSignal.timeout(15_000)))
+export const lookUp = (text: string, near: LngLat) => findPlace(text, near, sources(near, giveUp(15_000)))
 
 export async function searchPlaces(q: string, near: LngLat, signal: AbortSignal): Promise<Place[]> {
   if (isShortLink(q) || readHint(q, near)) {
@@ -120,7 +120,7 @@ export async function sendReport(t: Trip): Promise<boolean> {
 
 export async function sendProblem(p: Problem): Promise<'sent' | 'failed' | 'many'> {
   try {
-    const r = await fetch('/api/problems', { method: 'POST', body: JSON.stringify(p), signal: AbortSignal.timeout(12_000) })
+    const r = await fetch('/api/problems', { method: 'POST', body: JSON.stringify(p), signal: giveUp(12_000) })
     return r.status === 201 ? 'sent' : r.status === 429 ? 'many' : 'failed'
   } catch {
     return 'failed'
@@ -129,7 +129,7 @@ export async function sendProblem(p: Problem): Promise<'sent' | 'failed' | 'many
 
 async function post(url: string, body: object): Promise<boolean> {
   try {
-    const r = await fetch(url, { method: 'POST', body: JSON.stringify(body), signal: AbortSignal.timeout(10_000) })
+    const r = await fetch(url, { method: 'POST', body: JSON.stringify(body), signal: giveUp(10_000) })
     return r.status === 201
   } catch {
     return false
